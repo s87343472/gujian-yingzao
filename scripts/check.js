@@ -1,6 +1,7 @@
 // npm run check —— 跑 spec.md 里已实现部分的验收检查
 import { generate, defaultParams } from '../src/generator/dayanta.js';
 import { estimate, calendar } from '../src/generator/estimate.js';
+import * as Jiulou from '../src/generator/jiulou.js';
 
 const EPS = 1e-4;
 let failed = 0;
@@ -12,7 +13,14 @@ const ok = (name, cond, detail = '') => {
 const overlap1 = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0);
 
 // 唯一允许的穿插：木梁梁头砌入出檐砖层（梁头入墙）
-const embedded = (a, b) => [a.type, b.type].includes('beam') && ['eaveIn', 'eaveOut'].includes(a.type === 'beam' ? b.type : a.type);
+const embedded = (a, b) => {
+  if ([a.type, b.type].includes('beam') && ['eaveIn', 'eaveOut'].includes(a.type === 'beam' ? b.type : a.type)) return true;
+  // 酒楼：檐、屋顶是斜面，包围盒罩住下面的铺作、橑檐枋、梁头，实际不相交
+  const roofy = ['eaveRoof', 'roof'];
+  const under = ['ludou', 'huagong', 'linggong', 'ring', 'beam', 'innerColumn'];
+  const [r, o] = roofy.includes(a.type) ? [a, b] : [b, a];
+  return roofy.includes(r.type) && under.includes(o.type);
+};
 function findIntersections(comps) {
   const bad = [];
   for (let i = 0; i < comps.length; i++) {
@@ -31,10 +39,11 @@ function findIntersections(comps) {
 function findFloating(comps) {
   const bad = [];
   for (const c of comps) {
-    if (c.min[1] < EPS) continue;
+    const bottom = c.rest ?? c.min[1]; // 斜檐、屋顶落在 rest 高度（橑檐枋顶）
+    if (bottom < EPS) continue;
     const supported = comps.some(o => o !== c &&
       o.step <= c.step &&
-      Math.abs(o.max[1] - c.min[1]) < 1e-3 &&
+      Math.abs(o.max[1] - bottom) < 1e-3 &&
       overlap1(c.min[0], c.max[0], o.min[0], o.max[0]) > EPS &&
       overlap1(c.min[2], c.max[2], o.min[2], o.max[2]) > EPS);
     if (!supported) bad.push(c);
@@ -216,6 +225,45 @@ ok('C3c 默认速度全程 150–240 秒', base.timing.total >= 150 && base.timi
   const higher = estimate(generate({ ...defaultParams(), floors: 9, bodyHeight: 55.7 * 9 / 7 }));
   ok('层数越多用砖越多', higher.total.brick > e.total.brick);
   ok('立碑用料单列：石碑 2 通、石料、红绸、人工', e.plaque.steles === 2 && e.plaque.stone > 0 && e.plaque.silk === 2 && e.plaque.labor > 0);
+}
+
+// ===== 汴京酒楼 =====
+{
+  const J = Jiulou.generate(Jiulou.defaultParams());
+  const r = c1(J, '酒楼默认');
+  ok('J1 默认酒楼 6 层：有构件、无穿插、无悬空', r.pass && J.params.floors === 6, r.desc);
+  let pass = true, msg = '', prevH = 0;
+  for (let n = 2; n <= 8 && pass; n++) {
+    const g = Jiulou.generate({ ...Jiulou.defaultParams(), floors: n });
+    const c = c1(g, `${n}层`);
+    if (!c.pass) { pass = false; msg = c.desc; }
+    else if (g.stats.totalHeight <= prevH) { pass = false; msg = `${n}层没有更高`; }
+    prevH = g.stats.totalHeight;
+  }
+  ok('J2 层数 2–8 都满足 J1，越来越高', pass, msg);
+  for (const e of [{ baysX: 3, baysZ: 2, bay: 3, setback: 0 }, { baysX: 7, baysZ: 5, bay: 5.5, setback: 0.8, eaveOut: 2.5, plinthHeight: 2.5 }, { floors: 3, upperH: 5, groundH: 6 }]) {
+    const c = c1(Jiulou.generate({ ...Jiulou.defaultParams(), ...e }), JSON.stringify(e));
+    ok('J2 极端参数仍满足 J1', c.pass, c.desc);
+  }
+  const t = J.steps.map(s => s.title);
+  const order = ['立第1层柱', '第1层普拍枋与铺作', '第1层梁栿与楼板', '第1层腰檐', '第1层槅扇', '第2层平座勾栏', '第1层楼梯', '立第2层柱'];
+  ok('J3 施工顺序：立柱 → 普拍枋铺作 → 梁板 → 腰檐 → 槅扇 → 平座 → 楼梯 → 上层；最后盖顶、扎彩楼、立望竿',
+    order.every((x, i) => i === 0 || t.indexOf(x) > t.indexOf(order[i - 1])) && t.indexOf('盖顶') < t.indexOf('扎彩楼欢门') && t[t.length - 1] === '立望竿', t.length + ' 步');
+  ok('J3c 默认速度全程 150–240 秒', J.timing.total >= 150 && J.timing.total <= 240, `${J.timing.total.toFixed(0)} 秒`);
+  const stairs = new Set(J.components.filter(c => c.type === 'stairWood').map(c => c.step));
+  ok('J4 楼梯 5 跑（顶层除外）', stairs.size === 5);
+  const items = J.plaque.items || [];
+  let hit = '';
+  for (const it of items) {
+    const box = { min: [it.cx - it.w / 2, it.cy - it.h / 2, it.cz - it.d / 2], max: [it.cx + it.w / 2, it.cy + it.h / 2, it.cz + it.d / 2] };
+    const h = J.components.find(c => [0, 1, 2].every(k => Math.min(c.max[k], box.max[k]) - Math.max(c.min[k], box.min[k]) > 1e-4));
+    if (h) hit = `${it.title} 与 ${h.type}#${h.id} 相交`;
+  }
+  ok('J5 开张：“正店”“香醪”灯箱 + “酒”旗，不与构件穿插', items.map(i => i.title).join() === '正店,香醪,酒' && !hit, hit);
+  const e = estimate(J);
+  ok('J6 酒楼用料：木料、瓦、人工大于 0', e.total.wood > 0 && (e.total.tile || 0) > 0 && e.total.labor > 0,
+    `木 ${e.total.wood.toFixed(0)} 方，瓦 ${Math.round(e.total.tile || 0)} 片`);
+  ok('J7 酒楼生成器是纯函数', JSON.stringify(Jiulou.generate(Jiulou.defaultParams())) === JSON.stringify(J));
 }
 
 // 纯函数：同样参数两次结果一致

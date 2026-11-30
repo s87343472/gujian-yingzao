@@ -1,4 +1,4 @@
-# Yingzao · Giant Wild Goose Pagoda
+# Yingzao · Giant Wild Goose Pagoda / Bianjing Restaurant Tower
 
 **Rebuild the Giant Wild Goose Pagoda (Xi'an, 652 AD) in your browser, following the historical construction sequence.** Sketch the form on rice paper, then watch it go up step by step, set the Tang steles at the gate, and export a short film.
 
@@ -17,7 +17,18 @@
 ![Built](public/shot-built.png)
 ![Section](public/shot-section.png)
 
-## Sources
+## Bianjing Restaurant Tower
+
+A second template, to show the same pipeline works for a different building: switch under "Building" in the panel, or open `#jiulou`.
+
+- A Song-dynasty timber tower, built floor by floor: columns → plates and bracket sets (dougong) → beams and floorboards → skirt roof → lattice doors → balcony railing → stairs, then a hipped roof with ridge ornaments.
+- The shopfront follows the Dongjing Menghua Lu: a decorated gateway and red-and-green barriers. At night the lattice doors glow.
+- When it's finished you hold the grand opening: lightbox signs reading “正店” (licensed house) and “香醪” (fine wine), as outside the Sun Yang tavern in the Qingming scroll, the wine banner goes up, and firecrackers go off.
+- The real Fan Tower was three storeys; the default six is artistic licence and the slider goes back to three. Sources and guesses in [`data/jiulou.md`](data/jiulou.md).
+
+![Opening day](public/shot-jiulou.png)
+
+## Sources (Giant Wild Goose Pagoda)
 
 Dimensions and structure follow published sources where possible; guesses are marked in [`data/dayanta.md`](data/dayanta.md).
 
