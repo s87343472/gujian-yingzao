@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>营造 · 大雁塔</title>
+<meta name="description" content="在浏览器里按史料一砖一木重建大雁塔：宣纸图样推敲形制，定稿后先立木构架、再一皮皮砌墙、叠涩出檐、架梁铺板、安木梯，最后立碑落成，并导出古风短视频。">
+<meta property="og:type" content="website">
+<meta property="og:title" content="营造 · 大雁塔 — 按史料一砖一木重建">
+<meta property="og:description" content="宣纸图样 → 木构架先行 → 分皮砌墙 → 叠涩出檐 → 248 阶木梯 → 立碑落成，一键导出古风短片。">
+<meta property="og:url" content="https://s87343472.github.io/gujian-yingzao/">
+<meta property="og:image" content="https://s87343472.github.io/gujian-yingzao/og-paper.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://s87343472.github.io/gujian-yingzao/og-paper.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Ma+Shan+Zheng&family=Noto+Serif+SC:wght@600;900&family=Noto+Sans+SC:wght@400;500&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 安静、工匠气；先画图样，再上工地
+   IDEA: 营造图样——宣纸上的墨线界画，定稿后变成工地
+   PICTURE: 全屏 3D 场景；图纸阶段是宣纸墨线，营造阶段是实景
+   COLOUR and TYPE: 墨色栏 + 宣纸米色 + 一点朱红印泥；题字 Ma Shan Zheng，标题 Noto Serif SC，正文 Noto Sans SC
+   LAYOUT: 左栏 300px 分阶段；窄屏时栏变成底部抽屉 */
+:root{color-scheme:dark;--ink:#ece6da;--mute:#a49d90;--panel:rgba(20,21,24,.88);--line:rgba(236,230,218,.12);--red:#b8352a;--red2:#d2493a}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;overflow:hidden;background:#15161a;color:var(--ink);font:14px/1.5 "Noto Sans SC",system-ui,sans-serif}
+#view{position:fixed;inset:0}
+#view canvas{display:block;width:100%;height:100%}
+aside{position:fixed;left:14px;top:14px;bottom:14px;width:300px;background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;transition:transform .3s}
+header{padding:16px 18px 10px;border-bottom:1px solid var(--line);position:relative}
+h1{font:900 26px/1.1 "Noto Serif SC",serif;margin:0;letter-spacing:.04em}
+h1 small{font:500 13px "Noto Sans SC";color:var(--mute);letter-spacing:0;margin-left:8px}
+#stats{color:var(--mute);font-size:12px;margin-top:6px}
+.stages{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:12px}
+.stage-tab{min-height:40px;padding:4px 2px;font-size:13px;line-height:1.2;background:none;border:1px solid var(--line);border-radius:8px;color:var(--mute)}
+.stage-tab b{display:block;font:600 11px "Noto Serif SC";opacity:.7}
+.stage-tab[aria-current=step]{color:var(--ink);border-color:var(--red2);background:rgba(184,53,42,.18)}
+.stage-tab:disabled{opacity:.35;cursor:not-allowed}
+.scrollbox{overflow-y:auto;padding:4px 18px 18px;flex:1}
+h2{font:600 15px "Noto Serif SC",serif;margin:16px 0 6px}
+.row{display:grid;grid-template-columns:1fr auto;gap:2px 8px;padding:5px 0;cursor:pointer}
+.row output{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap}
+.row input[type=range]{grid-column:1/-1;width:100%;accent-color:var(--red2);height:22px;margin:0}
+.row input:disabled{opacity:.4}
+.row.color{align-items:center}
+input[type=color]{width:44px;height:28px;border:1px solid var(--line);border-radius:6px;background:none;padding:0}
+select{font:inherit;color:var(--ink);background:#24252a;border:1px solid var(--line);border-radius:8px;padding:8px;width:100%;min-height:40px}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+button{font:inherit;color:var(--ink);background:rgba(255,255,255,.06);border:1px solid var(--line);border-radius:8px;padding:8px 12px;min-height:40px;cursor:pointer}
+button:hover{background:rgba(255,255,255,.12)}
+button[aria-pressed=true]{background:var(--ink);color:#17181b;border-color:var(--ink)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--red2);outline-offset:2px}
+.primary{background:var(--red);border-color:var(--red);font-weight:500}
+.primary:hover{background:var(--red2)}
+.wide{width:100%;margin-top:16px;min-height:46px;font-size:15px}
+.check{display:flex;align-items:center;gap:8px;margin-top:8px;color:var(--mute);cursor:pointer}
+.check input{accent-color:var(--red2);width:18px;height:18px}
+.ghost{background:none}
+.hint{color:var(--mute);font-size:12px;padding:10px 18px;border-top:1px solid var(--line)}
+.note{color:var(--mute);font-size:12px;margin:6px 0 0}
+[data-show]{display:none}
+body[data-stage=paper] [data-show~=paper],body[data-stage=build] [data-show~=build],body[data-stage=film] [data-show~=film]{display:block}
+#film-overlay{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+body.exporting #view{visibility:hidden}
+body.exporting::after{content:"正在逐帧渲染短片……";position:fixed;inset:0 0 0 334px;display:grid;place-items:center;color:var(--mute);font:18px "Noto Serif SC",serif}
+body[data-stage=build] #bar[data-show~=build]{display:flex}
+#bar{position:fixed;left:334px;right:14px;bottom:14px;flex-direction:column;gap:10px;pointer-events:none}
+#caption{align-self:center;max-width:640px;text-align:center;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 16px;pointer-events:auto}
+#caption b{display:block;font:600 16px "Noto Serif SC",serif}
+#caption span{color:var(--mute)}
+.tl{display:flex;align-items:center;gap:10px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px 12px;pointer-events:auto}
+.tl input{flex:1;accent-color:var(--red2)}
+#play{min-width:88px}
+#clock{color:var(--mute);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:13px}
+/* 图纸阶段：右上角竖排题签 + 朱印 */
+#title-slip{position:fixed;right:36px;top:32px;writing-mode:vertical-rl;font:44px/1.1 "Ma Shan Zheng","Noto Serif SC",serif;color:#2b2520;letter-spacing:.12em;pointer-events:none}
+#title-slip small{font-size:20px;color:#5a5048;margin-top:14px;display:inline-block}
+#seal{position:fixed;right:40px;bottom:40px;width:56px;height:56px;border:3px solid #b8352a;border-radius:4px;color:#b8352a;font:22px/1 "Ma Shan Zheng",serif;grid-template-columns:1fr 1fr;place-items:center;padding:4px;transform:rotate(-4deg);pointer-events:none;opacity:.9}
+#paper-cap{position:fixed;left:334px;right:14px;bottom:18px;text-align:center;color:#4a4038;font:15px "Noto Serif SC",serif;pointer-events:none}
+body[data-stage=paper] #paper-cap{display:block}
+body[data-stage=paper] #seal{display:grid}
+body[data-stage=film] #hud,body[data-stage=film] #bar{display:none!important}
+#hud{position:fixed;right:14px;bottom:86px;width:250px;background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:13px}
+#hud h3{margin:0 0 6px;font:600 14px "Noto Serif SC",serif}
+#hud dl{margin:0;display:grid;gap:2px}
+#hud dl div{display:flex;justify-content:space-between;gap:10px}
+#hud dt{color:var(--mute)}#hud dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
+#hud-day{margin:8px 0 0;padding-top:8px;border-top:1px solid var(--line);font-family:"Noto Serif SC",serif;display:flex;align-items:center;gap:8px}
+#hud .assume{margin:4px 0 0;color:var(--mute);font-size:11px}
+.sun{width:14px;height:14px;border-radius:50%;flex:none}.sun.d{background:#f2b33d;box-shadow:0 0 8px #f2b33d}.sun.n{background:#cfd6ea;box-shadow:inset -4px -2px 0 #2a3150}
+body[data-stage=build] #hud{display:block}
+@media (min-width:761px){#caption{margin-right:270px}}
+#toast{position:fixed;top:18px;left:50%;transform:translate(-50%,-90px);background:#2a2420;border:1px solid var(--red);padding:10px 16px;border-radius:10px;transition:transform .3s;max-width:90vw}
+#toast.show{transform:translate(-50%,0)}
+#toggle-panel{display:none}
+@media (max-width:760px){
+  aside{left:8px;right:8px;top:auto;bottom:8px;width:auto;height:50vh}
+  body.panel-closed aside{transform:translateY(calc(100% - 64px))}
+  #toggle-panel{display:block;position:absolute;right:12px;top:12px;min-height:36px;padding:4px 10px}
+  #bar{left:8px;right:8px;top:8px;bottom:auto}
+  body:not(.panel-closed) #caption{display:none}
+  #title-slip{font-size:30px;right:14px;top:14px}#title-slip small{font-size:15px}
+  #seal{display:none!important}#paper-cap{display:none!important}
+  #hud{top:120px;bottom:auto;right:8px;width:200px;font-size:12px;padding:8px 10px}
+  body:not(.panel-closed) #hud{display:none!important}
+}
+@media (prefers-reduced-motion:reduce){aside,#toast{transition:none}}
+</style>
+</head>
+<body data-stage="paper">
+<div id="view"></div>
+<canvas id="film-overlay"></canvas>
+<div id="title-slip" data-show="paper">大雁塔图样<small>慈恩寺 · 唐永徽三年</small></div>
+<div id="seal" data-show="paper"><span>营</span><span>造</span><span>之</span><span>印</span></div>
+<div id="paper-cap" data-show="paper">在图纸上推敲形制，满意了再定稿开工</div>
+<aside>
+  <header>
+    <h1>营造<small>大雁塔</small></h1>
+    <div id="stats"></div>
+    <div class="stages">
+      <button class="stage-tab" data-stage="paper"><b>一</b>图纸</button>
+      <button class="stage-tab" data-stage="build"><b>二</b>营造</button>
+      <button class="stage-tab" disabled title="下一步做"><b>三</b>装修</button>
+      <button class="stage-tab" data-stage="film"><b>四</b>出片</button>
+    </div>
+    <button id="toggle-panel" class="ghost">收起</button>
+  </header>
+  <div class="scrollbox">
+    <div data-show="paper">
+      <h2>视图</h2>
+      <div class="seg">
+        <button data-view="persp" aria-pressed="true">透视</button>
+        <button data-view="front">正立面</button>
+        <button data-view="side">侧立面</button>
+        <button data-view="plan">平面</button>
+      </div>
+    </div>
+    <h2>形制</h2>
+    <p class="note" data-show="build">已定稿。要修改请回到图纸，施工进度会清零。</p>
+    <div id="params"></div>
+    <div data-show="paper"><div class="seg" style="margin-top:6px"><button id="reset" class="ghost">恢复实测体量</button></div>
+      <p class="note">体量（层数、底边、塔基、塔刹、通高）取自实测；各层高度、顶层宽、墙厚、开间等细部为推测。</p></div>
+
+    <h2>剖切</h2>
+    <select id="sec-mode" aria-label="剖切方式">
+      <option value="none">不剖切</option>
+      <option value="ew">东西向剖开（看南北剖面）</option>
+      <option value="ns">南北向剖开（看东西剖面）</option>
+      <option value="h">水平剖开（平剖）</option>
+      <option value="free">任意角度</option>
+    </select>
+    <label class="row" id="sec-pos-row" hidden><span class="name">剖切位置</span><output></output><input type="range" id="sec-pos" min="0" max="100" value="50"></label>
+    <label class="row" id="sec-ang-row" hidden><span class="name">剖切角度</span><output id="o-ang">30°</output><input type="range" id="sec-ang" min="0" max="180" value="30"></label>
+
+    <div data-show="paper"><button id="commit" class="primary wide">定稿开工</button></div>
+
+    <div data-show="film">
+      <h2>画幅</h2>
+      <div class="seg">
+        <button data-aspect="portrait" aria-pressed="true">竖屏 9:16</button>
+        <button data-aspect="landscape">横屏 16:9</button>
+      </div>
+      <h2>时长</h2>
+      <div class="seg">
+        <button data-dur="15">15 秒</button>
+        <button data-dur="30" aria-pressed="true">30 秒</button>
+        <button data-dur="60">60 秒</button>
+      </div>
+      <h2>题字</h2>
+      <label class="row"><span class="name">片头、落款的题名（最多 6 字）</span><input id="film-title" value="大雁塔" maxlength="6" style="grid-column:1/-1;font:16px 'Noto Serif SC',serif;padding:8px;border-radius:8px;border:1px solid var(--line);background:#24252a;color:var(--ink)"></label>
+      <p class="note">分镜：宣纸图样 → 墨线化为工地 → 营造延时（含日升日落、工期与高度）→ 落成环绕 → 立碑 → 题字盖印落款。</p>
+      <div class="seg" style="margin-top:12px"><button id="film-preview" class="ghost">预览</button></div>
+      <button id="film-export" class="primary wide">导出 MP4</button>
+      <progress id="film-progress" max="1000" value="0" style="width:100%;margin-top:10px;accent-color:var(--red2)"></progress>
+      <p class="note" id="film-status">逐帧渲染再编码，不会因为电脑卡而掉帧；30 秒竖屏大约需要一两分钟。</p>
+      <button id="film-save" class="primary wide" hidden>保存视频</button>
+    </div>
+    <div data-show="build">
+      <h2>天色</h2>
+      <label class="check" style="margin:0 0 8px"><input type="checkbox" id="autosky" checked>施工时日升日落</label>
+      <div class="seg">
+        <button data-time="day">白天</button>
+        <button data-time="dusk">黄昏</button>
+        <button data-time="night">夜景</button>
+      </div>
+      <h2>施工速度</h2>
+      <div class="seg">
+        <button data-speed="0.5">慢</button>
+        <button data-speed="1" aria-pressed="true">正常</button>
+        <button data-speed="3">快</button>
+        <button data-speed="8">极快</button>
+      </div>
+      <label class="check"><input type="checkbox" id="follow" checked>镜头跟随施工</label>
+      <label class="check"><input type="checkbox" id="ruler" checked>显示高度标尺</label>
+      <button id="back" class="ghost wide">回到图纸</button>
+    </div>
+  </div>
+  <div class="hint">左键旋转 · 右键平移 · 滚轮朝光标缩放 · 双击设为中心</div>
+</aside>
+<div id="bar" data-show="build">
+  <div id="caption"></div>
+  <div class="tl">
+    <button id="play" class="primary">开工</button>
+    <input type="range" id="timeline" min="0" max="1000" value="0" aria-label="施工进度">
+    <span id="clock"></span>
+    <button id="finish" class="ghost">直接落成</button>
+  </div>
+</div>
+<div id="hud" data-show="build" aria-live="off">
+  <h3>用料 · 工期</h3>
+  <dl id="hud-rows"></dl>
+  <p id="hud-day"></p>
+  <p class="assume">按 100 名工匠、一年约 290 个可施工日估算</p>
+</div>
+<div id="toast" role="status"></div>
+<script>/*BUNDLE*/</script>
+</body>
+</html>

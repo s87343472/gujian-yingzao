@@ -1,0 +1,1035 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { generate, defaultParams, PARAM_DEFS } from './generator/dayanta.js';
+import { estimate, calendar, ASSUME } from './generator/estimate.js';
+import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
+
+{
+  const $ = s => document.querySelector(s);
+  const $$ = s => [...document.querySelectorAll(s)];
+  const view = $('#view');
+
+  // ---------- 渲染器、相机 ----------
+  const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.localClippingEnabled = true;
+  const clip = []; // 剖切面：只作用在建筑上，不切地面
+  view.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const persp = new THREE.PerspectiveCamera(38, 1, 0.1, 3000);
+  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 3000);
+  let camera = persp;
+  const controls = new OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.zoomToCursor = true;       // 朝鼠标所指的位置缩放
+  controls.screenSpacePanning = true; // 右键平移
+  controls.minDistance = 0.5;
+  controls.maxPolarAngle = Math.PI * 0.98; // 允许仰视；高度另外限制在地面以上
+
+  const hemi = new THREE.HemisphereLight(0xffffff, 0x6b5a45, 0.6);
+  const sun = new THREE.DirectionalLight(0xffffff, 2.2);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.04;
+  scene.add(hemi, sun, sun.target);
+
+  // ---------- 纹理 ----------
+  const brickTex = canvasTex(512, 256, g => {
+    g.fillStyle = '#b9b0a2'; g.fillRect(0, 0, 512, 256);
+    const rows = 6, cols = 3, bh = 256 / rows, bw = 512 / cols;
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let r = 0; r < rows; r++) {
+      const off = r % 2 ? bw / 2 : 0;
+      for (let k = -1; k <= cols; k++) {
+        const v = 222 + rnd() * 26;
+        g.fillStyle = `rgb(${v},${v - 4},${v - 10})`;
+        g.fillRect(k * bw + off + 3, r * bh + 3, bw - 6, bh - 6);
+      }
+    }
+  });
+  const groundTex = canvasTex(256, 256, g => {
+    g.fillStyle = '#8c8270'; g.fillRect(0, 0, 256, 256);
+    for (let i = 0; i < 2500; i++) {
+      const v = 110 + Math.random() * 50;
+      g.fillStyle = `rgba(${v},${v - 8},${v - 22},0.5)`;
+      g.fillRect(Math.random() * 256, Math.random() * 256, 2, 2);
+    }
+  }, 60);
+  // 宣纸：纤维 + 淡墨方格
+  const paperTex = canvasTex(512, 512, g => {
+    g.fillStyle = '#efe6d3'; g.fillRect(0, 0, 512, 512);
+    for (let i = 0; i < 900; i++) {
+      g.strokeStyle = `rgba(150,130,100,${0.04 + Math.random() * 0.06})`;
+      g.lineWidth = 0.6;
+      const x = Math.random() * 512, y = Math.random() * 512, a = Math.random() * 6.28, l = 6 + Math.random() * 22;
+      g.beginPath(); g.moveTo(x, y); g.quadraticCurveTo(x + Math.cos(a) * l * 0.6 + 3, y + Math.sin(a) * l * 0.6, x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+    }
+    g.strokeStyle = 'rgba(120,40,30,0.16)'; g.lineWidth = 1.2;
+    for (let k = 0; k <= 512; k += 128) { g.beginPath(); g.moveTo(k, 0); g.lineTo(k, 512); g.moveTo(0, k); g.lineTo(512, k); g.stroke(); }
+  }, 40);
+  function canvasTex(w, h, draw, repeat = 1) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h;
+    draw(c.getContext('2d'));
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(repeat, repeat);
+    t.colorSpace = THREE.SRGBColorSpace;
+    t.anisotropy = 8;
+    return t;
+  }
+
+  const ground = new THREE.Mesh(new THREE.CircleGeometry(600, 64), new THREE.MeshStandardMaterial({ map: groundTex, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true;
+  const paper = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600), new THREE.MeshBasicMaterial({ map: paperTex, toneMapped: false }));
+  paper.rotation.x = -Math.PI / 2; paper.position.y = -0.02;
+  scene.add(ground, paper);
+
+  function boxGeometry(sx, sy, sz) {
+    const geo = new THREE.BoxGeometry(sx, sy, sz);
+    const uv = geo.attributes.uv;
+    const dims = [[sz, sy], [sz, sy], [sx, sz], [sx, sz], [sx, sy], [sx, sy]];
+    for (let f = 0; f < 6; f++) for (let v = 0; v < 4; v++) {
+      const i = f * 4 + v;
+      uv.setXY(i, uv.getX(i) * dims[f][0] / 1.2, uv.getY(i) * dims[f][1] / 0.6);
+    }
+    geo.translate(0, sy / 2, 0); // 原点放在底面，方便“从下往上长”
+    return geo;
+  }
+
+  const TYPE_TINT = {
+    plinth: 0.92, stair: 0.88, floorCourse: 1.02, wall: 1, wallTop: 1,
+    pilaster: 1.08, band: 1.1, eaveOut: 1.06, eaveIn: 1.0, roofCap: 0.95, roof: 0.97,
+    finialBase: 0.9, finialBowl: 0.85, finialRing: 0.8, finialPearl: 0.75,
+  };
+  const realMats = {};
+  function realMat(type) {
+    if (!realMats[type]) {
+      if (type === 'beam' || type === 'plank' || type === 'stairWood' || type === 'post') {
+        realMats[type] = new THREE.MeshStandardMaterial({ color: type === 'beam' || type === 'post' ? 0x6e4a2c : type === 'stairWood' ? 0x7d5535 : 0x8a6440, roughness: 0.75, side: THREE.DoubleSide, clippingPlanes: clip });
+        return realMats[type];
+      }
+      const fin = type.startsWith('finial');
+      realMats[type] = new THREE.MeshStandardMaterial({
+        color: fin ? new THREE.Color(0x8a7a5c).multiplyScalar(TYPE_TINT[type]) : new THREE.Color(params.brickColor).multiplyScalar(TYPE_TINT[type] ?? 1),
+        map: fin ? null : brickTex, roughness: fin ? 0.55 : 0.92, metalness: fin ? 0.35 : 0, side: THREE.DoubleSide, clippingPlanes: clip,
+      });
+    }
+    return realMats[type];
+  }
+  const paperMat = new THREE.MeshBasicMaterial({ color: 0xf5efe2, toneMapped: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1, clippingPlanes: clip });
+  const inkMat = new THREE.LineBasicMaterial({ color: 0x2b2520, toneMapped: false, clippingPlanes: clip });
+  const blueMat = new THREE.LineBasicMaterial({ color: 0x4a6b8a, transparent: true, opacity: 0.5, clippingPlanes: clip });
+
+  // ---------- 状态 ----------
+  let params = defaultParams();
+  let chainMeshes = [];
+  let lastBuildTop = 0;
+  const chainMat = new THREE.MeshStandardMaterial({ color: 0x2a2622, roughness: 0.5, metalness: 0.6, clippingPlanes: clip });
+  const chainInk = new THREE.MeshBasicMaterial({ color: 0x2b2520, toneMapped: false, clippingPlanes: clip });
+  let model = null, group = null, items = [];
+  let stage = 'paper';          // paper 图纸 | build 营造
+  let time = 0, playing = false, speed = 1;
+  let follow = true, showRuler = true;
+  let viewMode = 'persp';
+
+  function build() {
+    model = generate(params);
+    params = { ...model.params, brickColor: params.brickColor };
+    if (model.warnings.length) toast(model.warnings.join('；'));
+    if (group) { group.traverse(o => o.geometry?.dispose()); scene.remove(group); }
+    group = new THREE.Group();
+    items = [];
+    for (const c of model.components) {
+      const sx = c.max[0] - c.min[0], sy = c.max[1] - c.min[1], sz = c.max[2] - c.min[2];
+      let geo;
+      if (c.shape === 'cyl') { geo = new THREE.CylinderGeometry(sx / 2, sx / 2, sy, 32); geo.translate(0, sy / 2, 0); }
+      else if (c.shape === 'sphere') { geo = new THREE.SphereGeometry(0.5, 32, 16); geo.scale(sx, sy, sz); geo.translate(0, sy / 2, 0); }
+      else geo = boxGeometry(sx, sy, sz);
+      const mesh = new THREE.Mesh(geo, realMat(c.type));
+      mesh.position.set((c.max[0] + c.min[0]) / 2, c.min[1], (c.max[2] + c.min[2]) / 2);
+      mesh.castShadow = mesh.receiveShadow = true;
+      const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 30), inkMat);
+      edges.position.copy(mesh.position);
+      group.add(mesh, edges);
+      const tm = model.timing.items[c.id];
+      items.push({ mesh, edges, comp: c, t0: tm.t0, t1: tm.t1, top: c.max[1] });
+    }
+    makePlaque();
+    makeRuler();
+    // 塔刹铁链：微微下垂
+    chainMeshes = model.chains.map(ch => {
+      const A = new THREE.Vector3(...ch.from), B = new THREE.Vector3(...ch.to);
+      const M = A.clone().lerp(B, 0.5); M.y -= A.distanceTo(B) * 0.06;
+      const mesh = new THREE.Mesh(new THREE.TubeGeometry(new THREE.QuadraticBezierCurve3(A, M, B), 24, 0.06, 6), chainMat);
+      group.add(mesh);
+      return mesh;
+    });
+    est = estimate(model);
+    scene.add(group);
+    $('#stats').textContent = `通高 ${model.stats.totalHeight.toFixed(1)} 米 · ${model.components.length} 个构件 · ${model.steps.length} 道工序`;
+    updateSectionRange();
+    render();
+  }
+
+  // ---------- 阶段 ----------
+  // quiet：出片时只切换画面，不切换界面
+  function setStage(s, quiet = false) {
+    const stage0 = stage;
+    stage = s;
+    if (!quiet) document.body.dataset.stage = s;
+    playing = false;
+    if (s === 'paper') {
+      scene.background = new THREE.Color(0xefe6d3);
+      dome.visible = false;
+      scene.fog = null;
+      renderer.shadowMap.enabled = false;
+      ground.visible = false; paper.visible = true;
+      hemi.visible = sun.visible = false;
+    } else {
+      if (s === 'build' || stage0 === 'paper') time = 0;
+      if (s === 'film') { time = model.timing.total; plaqueHung = true; }
+      ground.visible = true; paper.visible = false;
+      hemi.visible = sun.visible = true;
+      renderer.shadowMap.enabled = true;
+      setView('persp');
+      scene.background = null;
+      dome.visible = true;
+      setupShadowCam();
+      applySky(skyPhase);
+    }
+    if (!quiet) {
+      $$('.stage-tab').forEach(b => b.setAttribute('aria-current', b.dataset.stage === s ? 'step' : 'false'));
+      $$('#params input').forEach(i => i.disabled = s !== 'paper');
+    }
+    // 材质整体切换：重建所有材质引用
+    renderer.shadowMap.needsUpdate = true;
+    render();
+  }
+
+  function render() {
+    const paperMode = stage === 'paper';
+    let curStep = -1, buildTop = 0;
+    for (const it of items) {
+      if (paperMode) {
+        if (plaque) plaque.visible = false;
+        steles.forEach(s2 => (s2.frame.visible = false));
+        if (ruler) ruler.g.visible = false;
+        it.mesh.visible = true;
+        it.mesh.scale.y = 1;
+        it.mesh.material = paperMat;
+        it.edges.material = inkMat;
+        it.edges.visible = true;
+        continue;
+      }
+      it.mesh.material = realMat(it.comp.type);
+      let f = (time - it.t0) / (it.t1 - it.t0);
+      f = Math.max(0, Math.min(1, f));
+      const e = 1 - Math.pow(1 - f, 3);
+      it.mesh.visible = f > 0;
+      it.mesh.scale.y = Math.max(0.001, e);
+      it.edges.material = blueMat;
+      it.edges.visible = false; // 营造阶段不显示线框，未建部分就是空的
+      if (f > 0) buildTop = Math.max(buildTop, it.comp.min[1] + (it.top - it.comp.min[1]) * e);
+      lastBuildTop = buildTop;
+      it.mesh.visible = f > 0;
+    }
+    const chainsOn = paperMode || time >= model.timing.steps[model.finialStep].end - 0.01;
+    for (const m of chainMeshes) { m.visible = chainsOn; m.material = paperMode ? chainInk : chainMat; }
+    // 两个阶段共用：如果正在建造，跟随高度
+    if (!paperMode) {
+      const T = model.timing;
+      curStep = T.steps.findIndex(s => time < s.end);
+      if (curStep < 0) curStep = T.steps.length - 1;
+      const cap = $('#caption');
+      if (time <= 0) cap.innerHTML = `<b>工地已备好</b><span>按「开工」，从夯筑台基开始。</span>`;
+      else if (time >= T.total) {
+        if (ceremony) cap.innerHTML = `<b>立碑</b><span>${ceremony.say}</span>`;
+        else if (plaqueHung) cap.innerHTML = `<b>礼成</b><span>两通圣教序碑已立于南门东西两龛。</span>`;
+        else cap.innerHTML = `<b>落成</b><span>${model.steps.length} 道工序、${model.components.length} 个构件，全部完工。</span><button id="hang" class="primary">举行立碑仪式</button>`;
+      }
+      else {
+        const s = model.steps[curStep];
+        cap.innerHTML = `<b>第 ${curStep + 1}/${model.steps.length} 道 · ${s.title}</b><span>${s.desc}</span>`;
+      }
+      if (autoSky && time > 0) applySky(0.2 + time / VIS_DAY);
+      updateRuler(buildTop);
+      updateHUD();
+      if (time < T.total && (plaqueHung || ceremony)) { plaqueHung = false; endCeremony(); }
+      plaque.visible = plaqueHung || !!ceremony;
+      const wall1 = model.steps.findIndex(s2 => s2.title === '砌第1层塔身');
+      steles.forEach(s2 => (s2.frame.visible = time >= model.timing.steps[wall1].end));
+      $('#timeline').value = Math.round(time / T.total * 1000);
+      $('#play').textContent = playing ? '暂停' : time >= T.total ? '重新营造' : time > 0 ? '继续' : '开工';
+      $('#clock').textContent = `${fmt(time / speed)} / ${fmt(T.total / speed)}`;
+      if (playing && follow && buildTop > 0) {
+        const ty = Math.max(model.stats.totalHeight * 0.15, buildTop);
+        const dy = (ty - controls.target.y) * 0.04;
+        controls.target.y += dy; camera.position.y += dy;
+      }
+    }
+  }
+  const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
+  // ---------- 视图 ----------
+  function setView(v) {
+    viewMode = v;
+    const H = model.stats.totalHeight;
+    const R = Math.max(model.stats.plinthW, model.stats.plinthD, H);
+    const tgt = new THREE.Vector3(0, H * 0.45, 0);
+    if (v === 'persp') {
+      camera = persp;
+      const dist = (H * 1.9 + 20) * (persp.aspect < 0.8 ? 1.55 : 1);
+      persp.position.set(dist * 0.62, H * 0.5, dist * 0.78);
+      controls.enableRotate = true;
+    } else {
+      camera = ortho;
+      const pos = { front: [0, H * 0.45, -R * 3], side: [R * 3, H * 0.45, 0], plan: [0, R * 3, 0.001] }[v];
+      if (v === 'plan') tgt.set(0, 0, 0);
+      ortho.position.set(...pos);
+      ortho.zoom = 1;
+      controls.enableRotate = false;
+    }
+    controls.object = camera;
+    controls.target.copy(tgt);
+    camera.lookAt(tgt);
+    resize();
+    $$('[data-view]').forEach(b => b.setAttribute('aria-pressed', b.dataset.view === v));
+  }
+
+  // 双击：把点到的位置设为新的旋转、缩放中心
+  renderer.domElement.addEventListener('dblclick', e => {
+    const r = renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, camera);
+    const hits = ray.intersectObjects([group, stage === 'paper' ? paper : ground], true)
+      .filter(h => h.object.isMesh && h.object.visible && (!section.plane || section.plane.distanceToPoint(h.point) >= 0));
+    if (!hits.length) return;
+    flyTarget = hits[0].point.clone();
+    follow = false; $('#follow').checked = false;
+  });
+  let flyTarget = null;
+
+  // ---------- 剖切 ----------
+  const section = { mode: 'none', pos: 0.5, angle: 30, plane: null };
+  function updateSectionRange() { applySection(); }
+  function applySection() {
+    if (!model || section.mode === 'none') { section.plane = null; clip.length = 0; $('#sec-pos-row').hidden = true; $('#sec-ang-row').hidden = true; return; }
+    $('#sec-pos-row').hidden = false;
+    $('#sec-ang-row').hidden = section.mode !== 'free';
+    $('#sec-pos-row output').textContent = section.mode === 'h'
+      ? `离地 ${(model.stats.totalHeight * section.pos).toFixed(1)} 米`
+      : `${Math.round(section.pos * 100)}%`;
+    const H = model.stats.totalHeight, W = Math.max(model.stats.plinthW, model.stats.plinthD) / 2;
+    let n, c;
+    if (section.mode === 'h') { n = new THREE.Vector3(0, -1, 0); c = H * section.pos; }
+    else {
+      const a = section.mode === 'ew' ? 0 : section.mode === 'ns' ? 90 : section.angle;
+      const r = THREE.MathUtils.degToRad(a);
+      n = new THREE.Vector3(-Math.sin(r), 0, -Math.cos(r)); // 保留朝向观察者的一半之外的部分
+      c = W * (section.pos * 2 - 1);
+    }
+    section.plane = new THREE.Plane(n, c);
+    clip.length = 0; clip.push(section.plane);
+  }
+
+  // ---------- 天色：日升日落 ----------
+  let timeOfDay = 'day', autoSky = true, skyPhase = 0.22;
+  const VIS_DAY = 12; // 画面里一个昼夜用 12 秒（1 倍速），真实工期见右下角
+  const SKY = {
+    dawn:  { top: '#45507e', bottom: '#f0b08a', sunColor: '#ffb98a', sunI: 1.4, hemi: 0.45, fog: '#c9a08a', exp: 1.05 },
+    day:   { top: '#7fa6c9', bottom: '#e9e2d2', sunColor: '#fff1dc', sunI: 2.4, hemi: 0.7, fog: '#ddd6c6', exp: 1.0 },
+    dusk:  { top: '#3c3f6b', bottom: '#eeb07a', sunColor: '#ffb070', sunI: 1.8, hemi: 0.5, fog: '#c99a78', exp: 1.0 },
+    night: { top: '#070b1a', bottom: '#27324f', sunColor: '#9fb4ff', sunI: 0.5, hemi: 0.2, fog: '#1b2238', exp: 1.3 },
+  };
+  const KEYS = [[0, 'dawn'], [0.07, 'day'], [0.43, 'day'], [0.5, 'dusk'], [0.57, 'night'], [0.93, 'night'], [1, 'dawn']];
+  const PRESET_PHASE = { day: 0.25, dusk: 0.5, night: 0.75 };
+  const dome = new THREE.Mesh(new THREE.SphereGeometry(1500, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color() }, bottom: { value: new THREE.Color() } },
+    vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 bottom; varying vec3 vP; void main(){ float h = smoothstep(-0.02, 0.55, vP.y); gl_FragColor = vec4(mix(bottom, top, h), 1.0); }',
+  }));
+  dome.visible = false;
+  scene.add(dome);
+  const tmpA = new THREE.Color(), tmpB = new THREE.Color();
+  function skyAt(ph) {
+    let k = 0;
+    while (k < KEYS.length - 2 && ph > KEYS[k + 1][0]) k++;
+    const [p0, a] = KEYS[k], [p1, b] = KEYS[k + 1];
+    const t = p1 > p0 ? (ph - p0) / (p1 - p0) : 0;
+    const A = SKY[a], B = SKY[b];
+    const col = key => new THREE.Color(A[key]).lerp(tmpB.set(B[key]), t);
+    const num = key => A[key] + (B[key] - A[key]) * t;
+    return { top: col('top'), bottom: col('bottom'), sunColor: col('sunColor'), fog: col('fog'), sunI: num('sunI'), hemi: num('hemi'), exp: num('exp') };
+  }
+  function applySky(ph) {
+    skyPhase = ((ph % 1) + 1) % 1;
+    const s = skyAt(skyPhase);
+    // 着色器直接输出，颜色按 sRGB 传入
+    dome.material.uniforms.top.value.copy(s.top).convertLinearToSRGB();
+    dome.material.uniforms.bottom.value.copy(s.bottom).convertLinearToSRGB();
+    if (!scene.fog) scene.fog = new THREE.Fog(0xffffff, 200, 900);
+    scene.fog.color.copy(s.fog);
+    hemi.intensity = s.hemi;
+    sun.color.copy(s.sunColor); sun.intensity = s.sunI;
+    renderer.toneMappingExposure = s.exp;
+    // 太阳东升、过南、西落（北半球）；夜里换成月光
+    const a = skyPhase * Math.PI * 2, d = (model ? model.stats.totalHeight : 60) * 2.5;
+    let x = -Math.cos(a), y = Math.sin(a); // 东 = -x：日出在东
+    if (y < 0.12) { x = -x * 0.6; y = Math.max(0.35, -y); }
+    sun.position.set(x * d, y * d, -0.5 * d);
+    tmpA.copy(s.top);
+  }
+  function setTime(k) {
+    timeOfDay = k;
+    autoSky = false;
+    const cb = document.querySelector('#autosky'); if (cb) cb.checked = false;
+    $$('[data-time]').forEach(b => b.setAttribute('aria-pressed', b.dataset.time === k));
+    if (stage === 'build') applySky(PRESET_PHASE[k]);
+    else skyPhase = PRESET_PHASE[k];
+  }
+  function setupShadowCam() {
+    const R = Math.max(model.stats.plinthW, model.stats.plinthD, model.stats.totalHeight) * 0.9;
+    const sc = sun.shadow.camera; sc.left = sc.bottom = -R; sc.right = sc.top = R; sc.far = R * 8; sc.updateProjectionMatrix();
+  }
+
+  // ---------- 标尺 ----------
+  let ruler = null;
+  function label(text, h, color = '#2b2520', bg = 'rgba(245,239,226,.92)') {
+    const c = document.createElement('canvas'); c.width = 512; c.height = 128;
+    const g = c.getContext('2d');
+    g.fillStyle = bg; g.beginPath(); g.roundRect(4, 14, 504, 100, 18); g.fill();
+    g.fillStyle = color; g.font = '600 64px "Noto Sans SC", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 256, 66);
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true, toneMapped: false }));
+    sp.scale.set(h * 4, h, 1); sp.renderOrder = 10;
+    return sp;
+  }
+  function makeRuler() {
+    const H = model.stats.totalHeight;
+    const g = new THREE.Group();
+    const x = model.stats.plinthW / 2 + 5, z = -6;
+    g.position.set(x, 0, z);
+    // 标杆
+    // 标杆随施工一节节接高：几何体原点在底部，按当前高度拉伸
+    const pole = new THREE.Mesh(new THREE.BoxGeometry(0.35, 1, 0.35), new THREE.MeshStandardMaterial({ color: 0x6b4a2b, roughness: 0.8 }));
+    pole.geometry.translate(0, 0.5, 0); pole.castShadow = true; g.add(pole);
+    const labels = [];
+    // 刻度：每米短线，每 5 米长线，每 10 米标数字
+    const pts = [];
+    for (let m = 0; m <= Math.ceil(H + 2); m++) {
+      const len = m % 10 === 0 ? 2.2 : m % 5 === 0 ? 1.4 : 0.7;
+      pts.push(-0.2, m, 0.2, -0.2 - len, m, 0.2);
+      if (m % 10 === 0) { const l = label(`${m} 米`, 2.2); l.position.set(-6.5, m, 0.2); l.userData.m = m; labels.push(l); g.add(l); }
+    }
+    const ticks = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({ color: 0x2b2520 }));
+    g.add(ticks);
+    const cur = label('0.0 米', 2.2, '#fff', 'rgba(184,53,42,.95)'); g.add(cur);
+    // 环绕塔身的高度线
+    const half = model.params.baseWidth * 0.62 + model.params.eaveOut;
+    const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-half, 0, -half, half, 0, -half, half, 0, half, -half, 0, half], 3)), new THREE.LineBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.8 }));
+    ring.position.x = -x; ring.position.z = -z; g.add(ring);
+    ruler = { g, pole, ticks, labels, cur, ring, last: -1 };
+    group.add(g);
+  }
+  function updateRuler(h) {
+    if (!ruler) return;
+    ruler.g.visible = stage === 'build' && showRuler && h > 0.01;
+    // 只长到当前高度：标杆、刻度、数字都跟着塔一起往上走
+    ruler.pole.scale.y = Math.max(0.001, h + 0.8);
+    ruler.ticks.geometry.setDrawRange(0, (Math.floor(h) + 1) * 2);
+    for (const l of ruler.labels) l.visible = l.userData.m <= h;
+    ruler.cur.position.set(3.6, h + 0.6, 0.2);
+    ruler.ring.position.y = h;
+    ruler.ring.visible = h > 0.05 && time < model.timing.total;
+    const v = h.toFixed(1);
+    if (v !== ruler.last) {
+      ruler.last = v;
+      const old = ruler.cur;
+      const nl = label(`${v} 米`, 2.2, '#fff', 'rgba(184,53,42,.95)');
+      nl.position.copy(old.position);
+      ruler.g.remove(old); old.material.map.dispose(); old.material.dispose();
+      ruler.g.add(nl); ruler.cur = nl;
+    }
+  }
+
+  // ---------- 用料 ----------
+  let est = null;
+  const wan = n => n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : Math.round(n).toLocaleString('zh-CN');
+  const MONTH = ['正', '二', '三', '四', '五', '六', '七', '八', '九', '十', '冬', '腊'];
+  const NUM = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+  function updateHUD() {
+    if (!est) return;
+    const t = { brick: 0, mortar: 0, earth: 0, wood: 0, nails: 0, poles: 0, labor: 0 };
+    for (const it of items) {
+      const f = Math.max(0, Math.min(1, (time - it.t0) / (it.t1 - it.t0)));
+      if (!f) continue;
+      const r = est.per[it.comp.id];
+      for (const k in t) t[k] += r[k] * f;
+    }
+    const P = est.plaque;
+    const withPlaque = plaqueHung || (ceremony && ceremony.t > 0.5);
+    let extraDays = 0;
+    if (withPlaque) { t.labor += P.labor; extraDays = P.days; }
+    const cal = calendar(t.labor, est.assume);
+    const day = t.labor > 0 ? cal.day + extraDays : 0;
+    const isDay = skyPhase > 0.02 && skyPhase < 0.52;
+    const rows = [
+      ['砖', `${wan(t.brick)} 块`],
+      ['灰浆', `${t.mortar.toFixed(0)} 方`],
+      ['夯土', `${t.earth.toFixed(0)} 方`],
+      ['木料', `${t.wood.toFixed(1)} 方`],
+      ['铁钉', `${wan(t.nails)} 枚`],
+      ['杉篙', `${wan(t.poles)} 根`],
+      ['人工', `${wan(t.labor)} 工日`],
+    ];
+    if (withPlaque) rows.push(['圣教序碑', `${P.steles} 通`], ['碑石', `${P.stone.toFixed(1)} 方`], ['红绸', `${P.silk} 匹`]);
+    $('#hud-rows').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
+    $('#hud-day').innerHTML = day
+      ? `<span class="sun ${isDay ? 'd' : 'n'}" aria-hidden="true"></span>永徽${NUM[cal.year] || cal.year}年${MONTH[cal.month - 1]}月 · 第 ${day} 日`
+      : '尚未动工';
+  }
+
+  // ---------- 界面 ----------
+  $('#params').innerHTML = Object.entries(PARAM_DEFS).map(([k, d]) => `
+    <label class="row" title="${d.hint || ''}">
+      <span class="name">${d.label}</span><output id="o-${k}"></output>
+      <input type="range" id="p-${k}" min="${d.min}" max="${d.max}" step="${d.step}">
+    </label>`).join('') + `<label class="row color"><span class="name">砖色</span><input type="color" id="p-brickColor"></label>`;
+
+  function syncInputs() {
+    for (const [k, d] of Object.entries(PARAM_DEFS)) {
+      $(`#p-${k}`).value = params[k];
+      $(`#o-${k}`).textContent = (d.step < 1 ? (+params[k]).toFixed(d.step < 0.1 ? 2 : 1) : params[k]) + (d.unit ? ' ' + d.unit : '');
+    }
+    $('#p-brickColor').value = params.brickColor;
+  }
+  let rebuildTimer = 0;
+  $('#params').addEventListener('input', e => {
+    const k = e.target.id.slice(2);
+    if (k === 'brickColor') {
+      params.brickColor = e.target.value;
+      for (const [t, m] of Object.entries(realMats)) if (!t.startsWith('finial') && t !== 'beam' && t !== 'plank' && t !== 'stairWood' && t !== 'post') m.color.set(params.brickColor).multiplyScalar(TYPE_TINT[t] ?? 1);
+      return;
+    }
+    const v = Number(e.target.value);
+    if (k === 'floors') params.bodyHeight = Math.round(params.bodyHeight / params.floors * v * 2) / 2;
+    params[k] = v;
+    syncInputs();
+    clearTimeout(rebuildTimer);
+    rebuildTimer = setTimeout(() => { build(); syncInputs(); }, 60);
+  });
+  $('#reset').addEventListener('click', () => { params = defaultParams(); for (const k in realMats) delete realMats[k]; syncInputs(); build(); });
+  $('#commit').addEventListener('click', () => setStage('build'));
+  $('#back').addEventListener('click', () => { setStage('paper'); });
+  $$('.stage-tab').forEach(b => b.addEventListener('click', () => {
+    if (film.previewing) previewFilm();
+    if (film.exporting || b.disabled) return;
+    if (document.body.dataset.stage !== b.dataset.stage) setStage(b.dataset.stage);
+  }));
+  $$('[data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  $$('[data-time]').forEach(b => b.addEventListener('click', () => setTime(b.dataset.time)));
+  $$('[data-speed]').forEach(b => b.addEventListener('click', () => {
+    speed = Number(b.dataset.speed);
+    $$('[data-speed]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  }));
+  $('#sec-mode').addEventListener('change', e => { section.mode = e.target.value; applySection(); });
+  // 拖动滑块时如果还没选剖切方式，自动切到对应方式，避免“拖了没反应”
+  $('#sec-pos').addEventListener('input', e => {
+    section.pos = e.target.value / 100;
+    if (section.mode === 'none') { section.mode = 'ew'; $('#sec-mode').value = 'ew'; }
+    applySection();
+  });
+  $('#sec-ang').addEventListener('input', e => {
+    section.angle = Number(e.target.value);
+    $('#o-ang').textContent = section.angle + '°';
+    if (section.mode !== 'free') { section.mode = 'free'; $('#sec-mode').value = 'free'; }
+    applySection();
+  });
+  $('#autosky').addEventListener('change', e => { autoSky = e.target.checked; if (autoSky) { $$('[data-time]').forEach(b => b.setAttribute('aria-pressed', 'false')); render(); } });
+  $('#ruler').addEventListener('change', e => { showRuler = e.target.checked; render(); });
+  $('#follow').addEventListener('change', e => { follow = e.target.checked; });
+  $('#play').addEventListener('click', () => {
+    if (time >= model.timing.total) time = 0;
+    playing = !playing;
+    if (playing && time === 0 && follow) {
+      setView('persp');
+      const off = camera.position.clone().sub(controls.target).multiplyScalar(0.6);
+      controls.target.set(0, model.stats.totalHeight * 0.12, 0);
+      camera.position.copy(controls.target).add(off);
+    }
+    render();
+  });
+  $('#timeline').addEventListener('input', e => { playing = false; time = e.target.value / 1000 * model.timing.total; render(); });
+  $('#finish').addEventListener('click', () => { playing = false; time = model.timing.total; render(); });
+  $('#caption').addEventListener('click', e => { if (e.target.id === 'hang') startCeremony(); });
+  $('#toggle-panel').addEventListener('click', () => document.body.classList.toggle('panel-closed'));
+
+  let toastTimer = 0;
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+  }
+
+
+  // ---------- 立碑仪式（永徽四年，褚遂良书二碑立于塔南东西两侧）----------
+  let plaque = null, plaqueHung = false, ceremony = null; // plaque = 两通碑的组
+  let ropes = null, silks = [], confetti = null, steles = [];
+  const CER_LEN = 13;
+  function steleTexture(title, side) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 820;
+    const g = c.getContext('2d');
+    const draw = () => {
+      g.fillStyle = '#2c2f2e'; g.fillRect(0, 0, 256, 820);
+      // 石纹
+      for (let k = 0; k < 900; k++) { g.fillStyle = `rgba(255,255,255,${Math.random() * 0.04})`; g.fillRect(Math.random() * 256, Math.random() * 820, 2, 2); }
+      // 碑额：竖排篆额
+      g.strokeStyle = 'rgba(210,200,180,.35)'; g.lineWidth = 3; g.strokeRect(78, 18, 100, 230);
+      g.fillStyle = '#d8ccb0'; g.font = '30px "Ma Shan Zheng","Noto Serif SC",serif'; g.textAlign = 'center';
+      const chars = [...title];
+      const cols = chars.length > 6 ? 2 : 1, per = Math.ceil(chars.length / cols);
+      chars.forEach((ch, k) => {
+        const col = Math.floor(k / per), row = k % per;
+        const x = cols === 1 ? 128 : (col === 0 ? 150 : 106); // 竖排自右向左
+        g.fillText(ch, x, 56 + row * 30);
+      });
+      // 碑文：只画出行格示意（不复刻原文）
+      const rtl = side === 'west';
+      for (let col = 0; col < 12; col++) {
+        const x = rtl ? 230 - col * 18 : 26 + col * 18;
+        for (let row = 0; row < 26; row++) {
+          g.fillStyle = `rgba(216,204,176,${0.25 + Math.random() * 0.25})`;
+          g.fillRect(x - 5, 280 + row * 20, 10, 12);
+        }
+      }
+      t.needsUpdate = true;
+    };
+    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+    draw(); document.fonts?.load('30px "Ma Shan Zheng"').then(draw).catch(() => {});
+    return t;
+  }
+  const steleTex = { west: steleTexture('大唐三藏聖教序', 'west'), east: steleTexture('述三藏聖教序記', 'east') };
+  function makePlaque() {
+    const S = model.plaque.steles;
+    plaque = new THREE.Group(); plaque.visible = false; group.add(plaque);
+    steles = S.map(st => {
+      const stone = new THREE.MeshStandardMaterial({ color: 0x3a3d3c, roughness: 0.5, clippingPlanes: clip });
+      const face = new THREE.MeshStandardMaterial({ map: steleTex[st.side], roughness: 0.45, clippingPlanes: clip });
+      const m = new THREE.Mesh(new THREE.BoxGeometry(st.w, st.h, st.d), [stone, stone, stone, stone, stone, face]);
+      m.castShadow = true; plaque.add(m);
+      // 砖砌碑龛边框
+      const frameMat = realMat('pilaster');
+      const fr = new THREE.Group();
+      const f = 0.18;
+      for (const [w2, h2, x2, y2] of [[st.w + 2 * f, f, 0, st.h / 2 + f / 2], [f, st.h + f, -st.w / 2 - f / 2, -f / 2 + f / 2], [f, st.h + f, st.w / 2 + f / 2, f / 2 - f / 2]]) {
+        const b = new THREE.Mesh(new THREE.BoxGeometry(w2, h2, st.d + 0.1), frameMat);
+        b.position.set(st.cx + x2, st.cy + y2, st.cz + 0.05); fr.add(b);
+      }
+      fr.visible = false; group.add(fr);
+      return { st, mesh: m, frame: fr };
+    });
+    ropes = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(24), 3)),
+      new THREE.LineBasicMaterial({ color: 0x8a6a3a, transparent: true }));
+    ropes.visible = false; group.add(ropes);
+    silks = S.map(st => {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(st.w * 1.15, st.h * 1.05), new THREE.MeshStandardMaterial({ color: 0xb3201c, roughness: 0.7, side: THREE.DoubleSide, transparent: true }));
+      m.visible = false; group.add(m); return m;
+    });
+    const N = 420, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), seed = new Float32Array(N * 6);
+    for (let k = 0; k < N; k++) {
+      const c = new THREE.Color(Math.random() < 0.6 ? 0xc8231c : 0xe2bf62); col.set([c.r, c.g, c.b], k * 3);
+      seed.set([(Math.random() - 0.5) * 8, 3 + Math.random() * 3, -0.5 - Math.random() * 3, (Math.random() - 0.5) * 1.5, Math.random() * 2, -Math.random() * 1.5], k * 6);
+    }
+    const cg = new THREE.BufferGeometry();
+    cg.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    cg.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    confetti = new THREE.Points(cg, new THREE.PointsMaterial({ size: 0.2, vertexColors: true, transparent: true }));
+    confetti.visible = false; confetti.userData.seed = seed;
+    group.add(confetti);
+  }
+  const smooth = t => t * t * (3 - 2 * t);
+  const clamp01 = v => Math.max(0, Math.min(1, v));
+  function startCeremony() {
+    if (ceremony || stage !== 'build') return;
+    playing = false; follow = false; $('#follow').checked = false;
+    setView('persp');
+    if (autoSky) applySky(0.3);
+    const S = model.plaque.steles;
+    ceremony = { t: 0, say: '', camFrom: camera.position.clone(), tgtFrom: controls.target.clone() };
+    render();
+  }
+  function endCeremony() {
+    ceremony = null;
+    if (ropes) ropes.visible = false;
+    silks.forEach(m => (m.visible = false));
+    if (confetti) confetti.visible = false;
+    steles.forEach(({ st, mesh }) => { mesh.position.set(st.cx, st.cy, st.cz); mesh.rotation.set(0, 0, 0); });
+  }
+  // 立碑仪式的画面完全由时间 t（0–13 秒）决定，实时播放和导出视频共用
+  function ceremonyAt(t, moveCam = true) {
+    const S = model.plaque.steles, st0 = S[0];
+    if (moveCam && ceremony) {
+      const k = smooth(clamp01(t / 2));
+      const camTo = new THREE.Vector3(st0.cx * 0.2 + 3, st0.cy + 1.5, st0.cz - 14), tgtTo = new THREE.Vector3(0, st0.cy + 0.6, st0.cz);
+      camera.position.lerpVectors(ceremony.camFrom, camTo, k);
+      controls.target.lerpVectors(ceremony.tgtFrom, tgtTo, k);
+    }
+    plaque.visible = true;
+    const rope = ropes.geometry.attributes.position.array;
+    steles.forEach(({ st, mesh, frame }, i) => {
+      frame.visible = true;
+      // 西碑先立（1.5–5.5 秒），东碑后立（3–7 秒）：用绞车吊起，前移，落进碑龛
+      const t0 = 1.5 + i * 1.5;
+      const k = smooth(clamp01((t - t0) / 4));
+      const lift = Math.sin(Math.PI * Math.min(1, k * 1.15)) * 1.2;
+      mesh.position.set(st.cx, st.cy + lift, st.cz - (1 - k) * 4);
+      mesh.rotation.x = (1 - k) * 0.08;
+      const top = mesh.position.y + st.h / 2;
+      rope.set([st.cx - st.w * 0.3, top, mesh.position.z, st.cx - st.w * 0.3, model.plaque.anchorY + 3, st.cz - 3,
+                st.cx + st.w * 0.3, top, mesh.position.z, st.cx + st.w * 0.3, model.plaque.anchorY + 3, st.cz - 3], i * 12);
+      const reveal = clamp01((t - 8.2) / 1.4);
+      const sm = silks[i];
+      sm.visible = reveal < 1 && t > 0.2;
+      sm.position.set(st.cx, mesh.position.y - reveal * st.h * 0.5, mesh.position.z - st.d / 2 - 0.03);
+      sm.scale.y = 1 - reveal * 0.9;
+      sm.material.opacity = 1 - reveal;
+    });
+    ropes.geometry.attributes.position.needsUpdate = true;
+    const ropeA = clamp01((8 - t) / 1);
+    ropes.visible = ropeA > 0; ropes.material.opacity = ropeA;
+    // 揭碑撒彩纸：位置按公式算，可回放
+    const ct = t - 8.2;
+    confetti.visible = ct > 0;
+    if (ct > 0) {
+      const a = confetti.geometry.attributes.position.array, sd = confetti.userData.seed;
+      for (let k = 0; k < a.length / 3; k++) {
+        const o = k * 6;
+        a[k * 3] = sd[o] + sd[o + 3] * ct + Math.sin(ct * 3 + k) * 0.1;
+        a[k * 3 + 1] = Math.max(model.params.plinthHeight + 0.05, st0.cy + sd[o + 1] + (sd[o + 4] - 0.6 * ct) * ct);
+        a[k * 3 + 2] = st0.cz + sd[o + 2] + sd[o + 5] * ct;
+      }
+      confetti.geometry.attributes.position.needsUpdate = true;
+      confetti.material.opacity = clamp01(1 - (ct - 2.8) / 2);
+    }
+    return t < 1.5 ? '石匠备好绞车和绳索，两通圣教序碑运到塔下。'
+      : t < 5.5 ? '起——西龛先立《大唐三藏圣教序》。'
+      : t < 8.2 ? '再立东龛《述三藏圣教序记》，两碑就位，撤下绳索。'
+      : '揭碑！红绸落下，礼成。';
+  }
+  function updateCeremony(dt) {
+    ceremony.t += dt;
+    ceremony.say = ceremonyAt(ceremony.t);
+    if (ceremony.t > CER_LEN) { endCeremony(); plaqueHung = true; }
+    render();
+  }
+
+
+  // ---------- 出片：古风短片（预览 + 逐帧导出 MP4）----------
+  // 分镜（按总时长比例）：图样 → 墨线化为工地 → 营造延时 → 落成环绕 → 立碑 → 落款
+  const SHOTS = { paper: [0, 0.12], fade: [0.12, 0.145], build: [0.145, 0.72], orbit: [0.72, 0.82], stele: [0.82, 0.94], end: [0.94, 1] };
+  const film = { aspect: 'portrait', dur: 30, title: '大雁塔', previewing: false, t0: 0, exporting: false, blob: null };
+  const within = (u, [a, b]) => u >= a && u < b;
+  const local = (u, [a, b]) => clamp01((u - a) / (b - a));
+  function laborAt(tm) {
+    let l = 0;
+    for (const it of items) { const f = clamp01((tm - it.t0) / (it.t1 - it.t0)); if (f) l += est.per[it.comp.id].labor * f; }
+    return l;
+  }
+  // 把画面设成短片第 u（0–1）处的样子；返回该处要叠加的文字
+  function filmState(u, aspect) {
+    const H = model.stats.totalHeight, T = model.timing.total;
+    const R = aspect < 0.8 ? H * 1.7 + 14 : H * 1.55 + 18;
+    if (persp.view && persp.view.enabled) { persp.clearViewOffset(); }
+    persp.aspect = aspect; persp.updateProjectionMatrix();
+    const orbitCam = (ang, rad, ty, el = 0.32) => {
+      camera = persp; controls.object = persp;
+      persp.position.set(Math.sin(ang) * rad, ty + rad * el, -Math.cos(ang) * rad);
+      persp.lookAt(0, ty, 0); controls.target.set(0, ty, 0);
+    };
+    const over = { paperAlpha: 0, kind: '' };
+    if (within(u, SHOTS.paper)) {
+      if (stage !== 'paper') setStage('paper', true);
+      const k = local(u, SHOTS.paper);
+      orbitCam(0.5 + k * 0.5, R, H * 0.45, 0.25);
+      over.kind = 'title'; over.k = k;
+    } else {
+      if (stage === 'paper') { setStage('film', true); autoSky = false; }
+      if (within(u, SHOTS.fade)) {
+        time = 0; render();
+        orbitCam(1.0, R * 0.8, H * 0.2);
+        over.paperAlpha = 1 - local(u, SHOTS.fade);
+        applySky(0.25);
+      } else if (within(u, SHOTS.build)) {
+        const k = local(u, SHOTS.build);
+        time = k * T; plaqueHung = false; if (ceremony) endCeremony();
+        render();
+        const ty = Math.max(H * 0.14, lastBuildTop * 0.75);
+        orbitCam(1.0 + k * Math.PI * 2, R * (0.65 + 0.35 * k), ty);
+        const cycles = Math.max(1, Math.round(film.dur / 15)); // 短片里每 15 秒左右一个昼夜
+        const f = (k * cycles) % 1; // 白天长、夜里短，画面不至于一半时间黑着
+        applySky(f < 0.8 ? 0.06 + f / 0.8 * 0.46 : 0.52 + (f - 0.8) / 0.2 * 0.54);
+        const lab = laborAt(time), cal = calendar(lab, est.assume);
+        const si = model.timing.steps.findIndex(s2 => time < s2.end);
+        over.kind = 'build'; over.day = lab > 0 ? cal.day : 1; over.h = lastBuildTop; over.step = model.steps[Math.max(0, si)].title;
+      } else if (within(u, SHOTS.orbit)) {
+        const k = local(u, SHOTS.orbit);
+        time = T; render();
+        orbitCam(1.0 + Math.PI * 2 + k * 0.8, R, H * 0.45);
+        applySky(0.25 + k * 0.2);
+        over.kind = 'done';
+      } else {
+        time = T;
+        const st0 = model.plaque.steles[0];
+        const camTo = new THREE.Vector3(st0.cx * 0.2 + 3, st0.cy + 1.5, st0.cz - 14), tgtTo = new THREE.Vector3(0, st0.cy + 0.6, st0.cz);
+        if (within(u, SHOTS.stele)) {
+          const k = local(u, SHOTS.stele);
+          if (!ceremony) ceremony = { t: 0, say: '', camFrom: camTo, tgtFrom: tgtTo };
+          ceremony.t = k * CER_LEN;
+          plaqueHung = false;
+          render();
+          ceremonyAt(ceremony.t, false);
+          const a = 1.0 + Math.PI * 2 + 0.8, from = new THREE.Vector3(Math.sin(a) * R, H * 0.45 + R * 0.32, -Math.cos(a) * R);
+          const kk = smooth(clamp01(k / 0.2));
+          camera = persp; controls.object = persp;
+          persp.position.lerpVectors(from, camTo, kk);
+          const tg = new THREE.Vector3(0, H * 0.45, 0).lerp(tgtTo, kk);
+          persp.lookAt(tg); controls.target.copy(tg);
+          applySky(0.3);
+          over.kind = 'stele';
+        } else {
+          if (ceremony) endCeremony();
+          plaqueHung = true; render();
+          const k = local(u, SHOTS.end);
+          orbitCam(1.0 + Math.PI * 2 + 0.8 + k * 0.3, R, H * 0.45);
+          applySky(0.47);
+          over.kind = 'end'; over.paperAlpha = smooth(clamp01(k * 2.2)) * 0.92;
+        }
+      }
+    }
+    return over;
+  }
+  // 古风叠字：竖排题签、朱印、营造进度、落款
+  function seal(g, x, y, s, text) {
+    g.save(); g.translate(x, y); g.rotate(-0.06);
+    g.strokeStyle = '#b8352a'; g.lineWidth = s * 0.06; g.strokeRect(0, 0, s, s);
+    g.fillStyle = '#b8352a'; g.font = `${s * 0.4}px "Ma Shan Zheng","Noto Serif SC",serif`; g.textAlign = 'center'; g.textBaseline = 'middle';
+    const ch = [...text];
+    [[0.72, 0.3], [0.72, 0.72], [0.28, 0.3], [0.28, 0.72]].forEach(([fx, fy], i) => ch[i] && g.fillText(ch[i], s * fx, s * fy));
+    g.restore();
+  }
+  function vtext(g, str, x, y, size, color, gap = 1.08) {
+    g.fillStyle = color; g.font = `${size}px "Ma Shan Zheng","Noto Serif SC",serif`; g.textAlign = 'center'; g.textBaseline = 'top';
+    [...str].forEach((ch, i) => g.fillText(ch, x, y + i * size * gap));
+  }
+  function drawOverlay(g, W, H, over) {
+    const S = Math.min(W, H);
+    if (over.paperAlpha > 0) { g.fillStyle = `rgba(239,230,211,${over.paperAlpha})`; g.fillRect(0, 0, W, H); }
+    const ink = '#2b2520';
+    if (over.kind === 'title') {
+      const a = clamp01(over.k * 4);
+      g.globalAlpha = a;
+      vtext(g, film.title, W - S * 0.13, S * 0.08, S * 0.11, ink);
+      vtext(g, '慈恩寺·唐永徽三年', W - S * 0.24, S * 0.1, S * 0.035, '#5a5048', 1.25);
+      seal(g, W - S * 0.2, S * 0.08 + film.title.length * S * 0.12 + S * 0.03, S * 0.1, '营造之印');
+      g.globalAlpha = 1;
+    } else if (over.kind === 'build') {
+      const pad = S * 0.05;
+      g.fillStyle = 'rgba(20,21,24,.55)';
+      g.beginPath(); g.roundRect(pad, H - pad - S * 0.2, S * 0.62, S * 0.2, S * 0.02); g.fill();
+      g.fillStyle = '#ece6da'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+      g.font = `${S * 0.05}px "Noto Serif SC",serif`;
+      g.fillText(`第 ${over.day} 日 · 高 ${over.h.toFixed(1)} 米`, pad + S * 0.035, H - pad - S * 0.115);
+      g.font = `${S * 0.034}px "Noto Sans SC",sans-serif`; g.fillStyle = '#c9c0b0';
+      g.fillText(over.step, pad + S * 0.035, H - pad - S * 0.05);
+    } else if (over.kind === 'stele') {
+      vtext(g, '立碑', W - S * 0.12, S * 0.08, S * 0.08, '#f3ecdc');
+      vtext(g, '雁塔圣教序', W - S * 0.22, S * 0.1, S * 0.04, '#f3ecdc', 1.2);
+    } else if (over.kind === 'end') {
+      const cx = W / 2;
+      vtext(g, film.title, cx, H * 0.2, S * 0.16, ink);
+      g.fillStyle = '#5a5048'; g.font = `${S * 0.036}px "Noto Serif SC",serif`; g.textAlign = 'center';
+      g.fillText(`通高 ${model.stats.totalHeight.toFixed(1)} 米 · ${model.params.floors} 层 · 248 阶`, cx, H * 0.2 + film.title.length * S * 0.175 + S * 0.06);
+      seal(g, cx + S * 0.14, H * 0.2 + film.title.length * S * 0.17 - S * 0.12, S * 0.11, '营造之印');
+      g.font = `${S * 0.026}px "Noto Sans SC",sans-serif`; g.fillStyle = '#8a8076';
+      g.fillText('营造 · 中式古建搭建实验', cx, H - S * 0.06);
+    }
+  }
+
+  const filmCanvas = $('#film-overlay');
+  function previewFilm() {
+    if (film.exporting) return;
+    film.previewing = !film.previewing;
+    $('#film-preview').textContent = film.previewing ? '停止预览' : '预览';
+    if (film.previewing) { film.t0 = performance.now(); playing = false; }
+    else { const g = filmCanvas.getContext('2d'); g.clearRect(0, 0, filmCanvas.width, filmCanvas.height); resize(); }
+  }
+  function previewTick() {
+    const u = (performance.now() - film.t0) / 1000 / film.dur;
+    if (u >= 1) { previewFilm(); if (stage !== 'film') setStage('film', true); return; }
+    const over = filmState(u, view.clientWidth / view.clientHeight);
+    const W = filmCanvas.width = view.clientWidth, H = filmCanvas.height = view.clientHeight;
+    const g = filmCanvas.getContext('2d'); g.clearRect(0, 0, W, H);
+    drawOverlay(g, W, H, over);
+    $('#film-progress').value = Math.round(u * 1000);
+  }
+
+  async function exportFilm() {
+    if (film.exporting) return;
+    if (!('VideoEncoder' in window)) { toast('这个浏览器不支持导出 MP4，请用最新版 Chrome 或 Edge。'); return; }
+    const portrait = film.aspect === 'portrait';
+    const W = portrait ? 1080 : 1920, H = portrait ? 1920 : 1080, fps = 30, N = Math.round(film.dur * fps);
+    const codecs = ['avc1.640033', 'avc1.640032', 'avc1.4d0033', 'avc1.42e033'];
+    let config = null;
+    for (const codec of codecs) {
+      const c = { codec, width: W, height: H, bitrate: 10e6, framerate: fps, avc: { format: 'avc' } };
+      try { if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; } } catch {}
+    }
+    if (!config) { toast('这个浏览器的视频编码器不支持 1080p H.264，请换最新版 Chrome 或 Edge。'); return; }
+    if (film.previewing) previewFilm();
+    film.exporting = true; film.blob = null;
+    document.body.classList.add('exporting');
+    $('#film-save').hidden = true;
+    const muxer = new Muxer({ target: new ArrayBufferTarget(), video: { codec: 'avc', width: W, height: H, frameRate: fps }, fastStart: 'in-memory' });
+    let failed = null;
+    const enc = new VideoEncoder({ output: (chunk, meta) => muxer.addVideoChunk(chunk, meta), error: e => (failed = e) });
+    enc.configure(config);
+    const out = document.createElement('canvas'); out.width = W; out.height = H;
+    const g = out.getContext('2d');
+    const keep = { ratio: renderer.getPixelRatio(), autoSky, stage, time };
+    renderer.setPixelRatio(1); renderer.setSize(W, H, false);
+    persp.clearViewOffset(); persp.aspect = W / H; persp.updateProjectionMatrix();
+    try { await document.fonts?.load(`100px "Ma Shan Zheng"`); } catch {}
+    try {
+      for (let i = 0; i < N && !failed; i++) {
+        const over = filmState(i / N, W / H);
+        renderer.render(scene, camera);
+        g.drawImage(renderer.domElement, 0, 0, W, H);
+        drawOverlay(g, W, H, over);
+        const frame = new VideoFrame(out, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) });
+        enc.encode(frame, { keyFrame: i % (fps * 2) === 0 });
+        frame.close();
+        while (enc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 1));
+        if (i % 5 === 0) { $('#film-status').textContent = `正在逐帧渲染：${i + 1} / ${N} 帧`; $('#film-progress').value = Math.round(i / N * 1000); await new Promise(r => setTimeout(r, 0)); }
+      }
+      await enc.flush();
+      if (failed) throw failed;
+      muxer.finalize();
+      film.blob = new Blob([muxer.target.buffer], { type: 'video/mp4' });
+      film.lastBytes = muxer.target.buffer;
+      $('#film-status').textContent = `已生成 ${W}×${H}、${film.dur} 秒、${(film.blob.size / 1048576).toFixed(1)} MB 的 MP4，点下面保存。`;
+      $('#film-progress').value = 1000;
+      $('#film-save').hidden = false;
+    } catch (e) {
+      $('#film-status').textContent = '导出失败：' + (e && e.message ? e.message : e) + '。作品没有丢，可以重试。';
+    } finally {
+      try { enc.close(); } catch {}
+      renderer.setPixelRatio(keep.ratio);
+      film.exporting = false;
+      document.body.classList.remove('exporting');
+      resize();
+    }
+  }
+  let downloads = null;
+  (async () => { try { downloads = await window.claude?.use?.('downloads'); } catch { downloads = null; } })();
+  async function saveFilm() {
+    if (!film.blob) return;
+    if (!downloads) {
+      // 本地直接打开 index.html 时：用浏览器自带下载
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(film.blob);
+      a.download = `${film.title}-营造-${film.aspect === 'portrait' ? '竖屏' : '横屏'}.mp4`;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      $('#film-status').textContent = '已交给浏览器下载。';
+      return;
+    }
+    try {
+      await downloads.save({ filename: `${film.title}-营造-${film.aspect === 'portrait' ? '竖屏' : '横屏'}.mp4`, data: film.blob });
+      $('#film-status').textContent = '已保存。';
+    } catch (e) {
+      const code = e && e.code;
+      $('#film-status').textContent = code === 'declined' ? '已取消保存，可以再点一次。'
+        : code === 'rate_limited' ? '保存窗口还开着，稍等再试。'
+        : code === 'host_unavailable' ? '这个 App 里不能保存文件，请在浏览器或电脑上打开再保存。'
+        : '保存失败，可以稍后再试。';
+    }
+  }
+  $('#film-preview').addEventListener('click', previewFilm);
+  $('#film-export').addEventListener('click', exportFilm);
+  $('#film-save').addEventListener('click', saveFilm);
+  $$('[data-aspect]').forEach(b => b.addEventListener('click', () => { film.aspect = b.dataset.aspect; $$('[data-aspect]').forEach(x => x.setAttribute('aria-pressed', x === b)); }));
+  $$('[data-dur]').forEach(b => b.addEventListener('click', () => { film.dur = Number(b.dataset.dur); $$('[data-dur]').forEach(x => x.setAttribute('aria-pressed', x === b)); }));
+  $('#film-title').addEventListener('input', e => { film.title = e.target.value.trim().slice(0, 6) || '大雁塔'; });
+
+  // ---------- 循环 ----------
+  function resize() {
+    const w = view.clientWidth, h = view.clientHeight;
+    renderer.setSize(w, h, false);
+    persp.aspect = w / h;
+    if (model) {
+      const H = model.stats.totalHeight, R = Math.max(model.stats.plinthW, model.stats.plinthD, H) * 0.62;
+      const half = viewMode === 'plan' ? R : H * 0.62;
+      ortho.top = half; ortho.bottom = -half; ortho.left = -half * w / h; ortho.right = half * w / h;
+    }
+    for (const c of [persp, ortho]) {
+      if (w > 760) c.setViewOffset(w, h, -160, 0, w, h); else c.setViewOffset(w, h, 0, h * 0.2, w, h);
+      c.updateProjectionMatrix();
+    }
+  }
+  new ResizeObserver(resize).observe(view);
+  controls.addEventListener('start', () => { flyTarget = null; });
+
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    if (playing && !film.previewing) {
+      time += dt * speed;
+      if (time >= model.timing.total) { time = model.timing.total; playing = false; }
+      render();
+    }
+    if (flyTarget) {
+      const d = flyTarget.clone().sub(controls.target).multiplyScalar(0.15);
+      controls.target.add(d); camera.position.add(d);
+      if (d.length() < 0.01) flyTarget = null;
+    }
+    if (film.previewing) previewTick();
+    else if (ceremony && !film.exporting) updateCeremony(dt);
+    controls.autoRotate = stage === 'build' && playing && follow && viewMode === 'persp' && !ceremony;
+    controls.autoRotateSpeed = 0.6;
+    controls.update();
+    // 镜头不能钻到地面以下（站在地上仰视可以）
+    if (camera === persp) {
+      const minY = stage === 'build' ? 1.6 : 0.5;
+      if (camera.position.y < minY) camera.position.y = minY;
+      if (controls.target.y < 0) controls.target.y = 0;
+    }
+    renderer.render(scene, camera);
+    requestAnimationFrame(tick);
+  }
+
+  window.__gujian = {
+    setStage, setView, setTime,
+    seek: s => { time = Math.min(s, model.timing.total); render(); },
+    section: (m, p, a) => { section.mode = m; if (p != null) section.pos = p; if (a != null) section.angle = a; applySection(); },
+    get model() { return model; },
+    hang: () => startCeremony(),
+    film: (u, aspect = 9 / 16) => { const o = filmState(u, aspect); return o; },
+    exportFilm: async (opts = {}) => { Object.assign(film, opts); await exportFilm(); return film.lastBytes ? btoa(String.fromCharCode(...new Uint8Array(film.lastBytes).slice(0, 0))) || film.lastBytes.byteLength : 0; },
+    filmBytes: () => film.lastBytes,
+    tick: sec => { for (let i = 0; i < sec * 30; i++) { if (ceremony) updateCeremony(1 / 30); } },
+    orbit: (x, y, z, tx, ty, tz) => { if (ty != null) controls.target.set(tx, ty, tz); camera.position.set(x, y, z); controls.update(); },
+  };
+
+  build();
+  syncInputs();
+  setStage('paper');
+  setView('persp');
+  requestAnimationFrame(tick);
+}
