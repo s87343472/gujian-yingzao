@@ -38,15 +38,35 @@ export function clampParams(input) {
   return { params, warnings };
 }
 
+// 模板说明：界面文字、材质、允许的穿插都写在这里，界面和检查都从这里读
 export const META = {
   id: 'jiulou',
-  name: '汴京酒楼', nameEn: 'A Song-dynasty Restaurant Tower',
-  short: '酒楼', shortEn: 'Restaurant tower',
-  slip: '汴京酒楼图样', slipSub: '东京·宣和年间',
-  era: { name: '宣和', nameEn: 'Xuanhe', year: 1, month: 3 },
-  ceremony: { zh: '开张', en: 'Grand opening', button: '举行开张仪式', buttonEn: 'Open for business' },
-  note: '史载樊楼宣和间“三层相高，五楼相向”，6 层为演绎；斗拱、彩画、尺寸按宋式做法示意。',
-  noteEn: 'The famous Fan Tower was three storeys after its Xuanhe-era rebuild; six is artistic licence. Brackets, paint and sizes follow Song conventions loosely.',
+  name: ['汴京酒楼', 'Bianjing Restaurant Tower'], short: ['汴京酒楼', 'Bianjing Tower'], kind: ['宋 · 木构楼阁', 'Song timber tower'],
+  slip: ['汴京酒楼图样', '东京 · 宋宣和年间'], filmTitle: '汴京酒楼', era: ['宣和', 'Xuanhe'], color: ['柱色', 'Column color'],
+  reset: ['恢复默认形制', 'Reset to default'],
+  note: ['史载樊楼宣和间“三层相高，五楼相向”，这里默认 6 层是演绎，可调回 3 层。柱网、铺作、腰檐、平座按宋式做法示意；门面彩楼欢门、“正店”“香醪”灯箱招牌依《东京梦华录》与《清明上河图》。',
+    'The real Fan Tower was three storeys after its Xuanhe rebuild — six is artistic licence (set it back to 3 if you like). Columns, brackets, skirt roofs and balconies follow Song building practice loosely; the decorated gateway and lightbox signs come from the Dongjing Menghua Lu and the Qingming scroll.'],
+  cer: ['开张', 'Grand opening'], cerBtn: ['举行开张仪式', 'Open for business'],
+  cerDone: ['<b>开张大吉</b><span>彩楼欢门扎起，“正店”“香醪”灯箱亮起，酒旗高挂。</span>', '<b>Open for business</b><span>The gateway is dressed, the “Licensed house” and “Fine wine” signs are lit, and the banner flies.</span>'],
+  cerFilm: ['开张', '正店香醪', 'Grand opening, Bianjing'],
+  endLine: ['通高 {h} 米 · {floors} 层', 'A Song restaurant tower · {h} m · {floors} floors'],
+  filmNote: ['分镜：宣纸图样 → 墨线化为工地 → 营造延时（夜里槅扇透灯）→ 落成环绕 → 开张（立招牌、升酒旗、放爆竹）→ 题字盖印落款。', 'Shots: ink drawing → becomes the site → time-lapse build (lamps glow at night) → orbit → opening (signs, banner, firecrackers) → seal and title.'],
+  frontSouth: true,
+  // 材质：color 为 'paint' 时跟随“柱色”；map 可选 brick / tile / stripe / lattice / rail；kind 用于估算用料
+  materials: {
+    column: { color: 'paint', kind: 'wood' }, innerColumn: { color: 'paint', kind: 'wood' }, rail: { color: 'paint', k: 0.9, map: 'rail', kind: 'wood', fill: 0.35 },
+    gateBeam: { color: 'paint', kind: 'wood' }, gatePole: { color: '#6e2a1c', kind: 'wood' },
+    plate: { color: '#5e2a1e', kind: 'wood' }, ring: { color: '#5e2a1e', kind: 'wood' }, beam: { color: '#5a3520', kind: 'wood' },
+    plank: { color: '#8a6440', kind: 'wood' }, stairWood: { color: '#7d5535', kind: 'wood' },
+    ludou: { color: '#2f6a62', kind: 'wood' }, huagong: { color: '#3f7d5c', kind: 'wood' }, linggong: { color: '#2c5a78', kind: 'wood' },
+    panel: { color: '#ffffff', map: 'lattice', glow: true, kind: 'wood', fill: 0.35 },
+    platform: { color: '#a39d92', map: 'brick', kind: 'stone' }, step: { color: '#958f84', map: 'brick', kind: 'stone' },
+    eaveRoof: { color: '#ffffff', map: 'tile', rough: 0.8, kind: 'tile' }, roof: { color: '#ffffff', map: 'tile', rough: 0.8, kind: 'tile' },
+    ridge: { color: '#3b3e43', kind: 'tile' }, chiwen: { color: '#3b3e43', kind: 'tile' },
+    gateDeco: { color: '#ffffff', map: 'stripe', kind: 'wood', fill: 0.2 }, chazi: { color: '#ffffff', map: 'stripe', kind: 'wood', fill: 0.3 },
+  },
+  // 允许的穿插：斜檐、屋顶的包围盒会罩住下面的铺作、橑檐枋、梁头，实际不相交
+  overlapAllowed: [[['eaveRoof', 'roof'], ['ludou', 'huagong', 'linggong', 'ring', 'beam', 'innerColumn']]],
 };
 
 export function generate(input) {
@@ -154,7 +174,8 @@ export function generate(input) {
     };
     addSide(xs, -D / 2, 'x', false); addSide(xs, D / 2, 'x', false);
     addSide(zs, -W / 2, 'z', true); addSide(zs, W / 2, 'z', true);
-    const out = 0.75, tw = 0.16, lgLen = 1.3;
+    const gaps = [...xs.slice(1).map((x, k) => x - xs[k]), ...zs.slice(1).map((z, k) => z - zs[k])];
+    const out = 0.75, tw = 0.16, lgLen = Math.min(1.3, Math.min(...gaps) / 2 * 0.85); // 令拱不能和相邻一朵碰上
     for (const s2 of sets) {
       const y1 = ppTop, y2 = y1 + lud, y3 = y2 + hg, y4 = y3 + lg;
       add(st, 'ludou', s2.x - 0.25, s2.x + 0.25, y1, y2, s2.z - 0.25, s2.z + 0.25);

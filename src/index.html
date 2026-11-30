@@ -29,7 +29,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#15161a;color:var(--in
 aside{position:fixed;left:14px;top:14px;bottom:14px;width:300px;background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;transition:transform .3s}
 header{padding:16px 70px 10px 18px;border-bottom:1px solid var(--line);position:relative}
 h1{font:900 26px/1.1 "Noto Serif SC",serif;margin:0;letter-spacing:.04em}
-.seg.tpl{flex-wrap:nowrap}.seg.tpl button{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px;padding:8px 6px;line-height:1.2}.seg.tpl small{font-size:11px;color:var(--mute)}
+.seg.tpl{flex-wrap:wrap}.seg.tpl button{flex:1 1 40%;min-width:0;display:flex;flex-direction:column;gap:2px;padding:8px 6px;line-height:1.2}.seg.tpl small{font-size:11px;color:var(--mute)}
 h1 small{font:500 13px "Noto Sans SC";color:var(--mute);letter-spacing:0;margin-left:8px}
 #stats{color:var(--mute);font-size:12px;margin-top:6px}
 .stages{display:grid;grid-template-columns:repeat(4,1fr);gap:4px;margin-top:12px}
@@ -132,10 +132,7 @@ body[data-stage=build] #hud{display:block}
   <div class="scrollbox">
     <div data-show="paper">
       <h2>建筑</h2>
-      <div class="seg tpl" id="tpl-seg">
-        <button data-tpl="dayanta" aria-pressed="true">大雁塔</button>
-        <button data-tpl="jiulou">汴京酒楼</button>
-      </div>
+      <div class="seg tpl" id="tpl-seg"></div>
       <h2>视图</h2>
       <div class="seg">
         <button data-view="persp" aria-pressed="true">透视</button>

@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import * as Dayanta from './generator/dayanta.js';
-import * as Jiulou from './generator/jiulou.js';
+import { TEMPLATES } from './generator/registry.js';
 import { estimate, calendar, ASSUME } from './generator/estimate.js';
 import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 
@@ -11,27 +10,11 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   const view = $('#view');
 
   // ---------- 建筑模板 ----------
-  const TPL = {
-    dayanta: {
-      id: 'dayanta', gen: Dayanta, name: ['大雁塔', 'Giant Wild Goose Pagoda'], short: ['大雁塔', 'Wild Goose Pagoda'], kind: ['唐 · 砖塔', 'Tang brick pagoda'],
-      slip: ['大雁塔图样', '慈恩寺 · 唐永徽三年'], filmTitle: '大雁塔', era: ['永徽', 'Yonghui'], color: ['砖色', 'Brick color'],
-      reset: ['恢复实测体量', 'Reset to measured size'],
-      note: ['体量（层数、底边、塔基、塔刹、通高）取自实测；各层高度、顶层宽、墙厚、开间等细部为推测。', 'Overall size and floor heights come from surveys; some details (upper core rooms, post count, stele size) are estimates — see data/dayanta.md.'],
-      cer: ['立碑', 'Raising the steles'], cerBtn: ['举行立碑仪式', 'Raise the steles'],
-      filmNote: ['分镜：宣纸图样 → 墨线化为工地 → 营造延时（含日升日落、工期与高度）→ 落成环绕 → 立碑 → 题字盖印落款。', 'Shots: ink drawing → becomes the site → time-lapse build (day and night, schedule, height) → orbit → steles → seal and title.'],
-    },
-    jiulou: {
-      id: 'jiulou', gen: Jiulou, name: ['汴京酒楼', 'Bianjing Restaurant Tower'], short: ['汴京酒楼', 'Bianjing Tower'], kind: ['宋 · 木构楼阁', 'Song timber tower'],
-      slip: ['汴京酒楼图样', '东京 · 宋宣和年间'], filmTitle: '汴京酒楼', era: ['宣和', 'Xuanhe'], color: ['柱色', 'Column color'],
-      reset: ['恢复默认形制', 'Reset to default'],
-      note: ['史载樊楼宣和间“三层相高，五楼相向”，这里默认 6 层是演绎，可调回 3 层。柱网、铺作、腰檐、平座按宋式做法示意；门面彩楼欢门、“正店”“香醪”灯箱招牌依《东京梦华录》与《清明上河图》。',
-        'The real Fan Tower was three storeys after its Xuanhe rebuild — six is artistic licence (set it back to 3 if you like). Columns, brackets, skirt roofs and balconies follow Song building practice loosely; the decorated gateway and lightbox signs come from the Dongjing Menghua Lu and the Qingming scroll.'],
-      cer: ['开张', 'Grand opening'], cerBtn: ['举行开张仪式', 'Open for business'],
-      filmNote: ['分镜：宣纸图样 → 墨线化为工地 → 营造延时（夜里槅扇透灯）→ 落成环绕 → 开张（立招牌、升酒旗、放爆竹）→ 题字盖印落款。', 'Shots: ink drawing → becomes the site → time-lapse build (lamps glow at night) → orbit → opening (signs, banner, firecrackers) → seal and title.'],
-    },
-  };
+  // 每个模板的界面文字、材质都写在生成器的 META 里（见 src/generator/registry.js）
+  const TPL = Object.fromEntries(TEMPLATES.map(m => [m.META.id, { ...m.META, gen: m }]));
+  const TPL_IDS = TEMPLATES.map(m => m.META.id);
   const hashTokens = () => location.hash.slice(1).split(/[&,+\-]/);
-  let tpl = TPL[hashTokens().find(k => TPL[k])] || TPL.dayanta;
+  let tpl = TPL[hashTokens().find(k => TPL[k])] || TPL[TPL_IDS[0]];
 
   // ---------- 中英文 ----------
   let lang = 'zh';
@@ -94,12 +77,13 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     $('#reset').textContent = T(tpl.reset);
     $('#tpl-note').textContent = T(tpl.note);
     $('#film-note').textContent = T(tpl.filmNote);
-    $$('[data-tpl]').forEach(b => { b.setAttribute('aria-pressed', b.dataset.tpl === tpl.id); const t = TPL[b.dataset.tpl]; b.innerHTML = `${T(t.short)}<small>${T(t.kind)}</small>`; });
+    $('#tpl-seg').innerHTML = TPL_IDS.map(id => `<button data-tpl="${id}" aria-pressed="${id === tpl.id}">${T(TPL[id].short)}<small>${T(TPL[id].kind)}</small></button>`).join('');
     document.title = L(`营造 · ${tpl.name[0]}`, `Yingzao · ${tpl.name[1]}`);
   }
   // 工序名称和说明的英文（按中文标题的模式对应）
   function stepEn(st) {
     let m;
+    if (st.titleEn) return [st.titleEn, st.descEn || st.titleEn];
     const t = st.title, d = st.desc;
     if (t === '夯筑台基') return ['Ram the earth platform', 'The square platform is rammed layer by layer and faced with brick. The whole pagoda stands on it.'];
     if (t === '砌南面踏道') return ['Lay the south stairway', 'Steps on the south side lead up onto the platform.'];
@@ -341,27 +325,21 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   };
   const realMats = {};
   const glowMats = [];
-  const JL_MAT = {
-    column: { col: 'paint' }, innerColumn: { col: 'paint' }, rail: { col: 'paint', k: 0.9 }, gateBeam: { col: 'paint' }, gatePole: { col: 0x6e2a1c },
-    plate: { col: 0x5e2a1e }, ring: { col: 0x5e2a1e }, beam: { col: 0x5a3520 }, plank: { col: 0x8a6440 }, stairWood: { col: 0x7d5535 },
-    ludou: { col: 0x2f6a62 }, huagong: { col: 0x3f7d5c }, linggong: { col: 0x2c5a78 },
-    platform: { col: 0xa39d92, map: 'brick' }, step: { col: 0x958f84, map: 'brick' },
-    eaveRoof: { col: 0xffffff, map: 'tile', rough: 0.8 }, roof: { col: 0xffffff, map: 'tile', rough: 0.8 }, ridge: { col: 0x3b3e43 }, chiwen: { col: 0x3b3e43 },
-    gateDeco: { col: 0xffffff, map: 'stripe' }, chazi: { col: 0xffffff, map: 'stripe' },
-  };
-  function jlMat(type) {
-    if (type === 'panel') {
+  // 模板自带材质表（META.materials）时按表取材质；大雁塔用下面内置的砖、木材质
+  function metaMat(type) {
+    const d = tpl.materials[type] || { color: '#8a7a6a' };
+    const color = d.color === 'paint' ? new THREE.Color(params.brickColor).multiplyScalar(d.k ?? 1) : new THREE.Color(d.color);
+    if (d.map === 'lattice') {
       const m = new THREE.MeshStandardMaterial({ map: latticeTex, emissive: 0xffb45a, emissiveMap: latticeGlow, emissiveIntensity: 0, roughness: 0.85, side: THREE.DoubleSide, clippingPlanes: clip });
       glowMats.push(m); return m;
     }
-    if (type === 'rail') return new THREE.MeshStandardMaterial({ color: new THREE.Color(params.brickColor).multiplyScalar(0.9), map: railTex, alphaTest: 0.5, roughness: 0.75, side: THREE.DoubleSide, clippingPlanes: clip });
-    const d = JL_MAT[type] || { col: 0x8a7a6a };
-    const color = d.col === 'paint' ? new THREE.Color(params.brickColor).multiplyScalar(d.k ?? 1) : new THREE.Color(d.col);
-    const map = d.map === 'tile' ? tileTex : d.map === 'stripe' ? stripeTex : d.map === 'brick' ? brickTex : null;
-    return new THREE.MeshStandardMaterial({ color, map, roughness: d.rough ?? 0.75, side: THREE.DoubleSide, clippingPlanes: clip });
+    const map = { tile: tileTex, stripe: stripeTex, brick: brickTex, rail: railTex }[d.map] || null;
+    const m = new THREE.MeshStandardMaterial({ color, map, alphaTest: d.map === 'rail' ? 0.5 : 0, roughness: d.rough ?? 0.75, side: THREE.DoubleSide, clippingPlanes: clip });
+    if (d.glow) { m.emissive = new THREE.Color(0xffb45a); m.emissiveIntensity = 0; glowMats.push(m); }
+    return m;
   }
   function realMat(type) {
-    if (!realMats[type] && tpl.id === 'jiulou') realMats[type] = jlMat(type);
+    if (!realMats[type] && tpl.materials) realMats[type] = metaMat(type);
     if (!realMats[type]) {
       if (type === 'beam' || type === 'plank' || type === 'stairWood' || type === 'post') {
         realMats[type] = new THREE.MeshStandardMaterial({ color: type === 'beam' || type === 'post' ? 0x6e4a2c : type === 'stairWood' ? 0x7d5535 : 0x8a6440, roughness: 0.75, side: THREE.DoubleSide, clippingPlanes: clip });
@@ -506,12 +484,10 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       const cap = $('#caption');
       if (time <= 0) cap.innerHTML = L(`<b>工地已备好</b><span>按「开工」，从夯筑台基开始。</span>`, `<b>The site is ready</b><span>Press Build to start with the rammed-earth platform.</span>`);
       else if (time >= T.total) {
-        if (ceremony) cap.innerHTML = `<b>${L(tpl.cer[0], tpl.cer[1])}</b><span>${ceremony.say}</span>`;
-        else if (plaqueHung) cap.innerHTML = tpl.id === 'jiulou'
-          ? L(`<b>开张大吉</b><span>彩楼欢门扎起，“正店”“香醪”灯箱亮起，酒旗高挂。</span>`, `<b>Open for business</b><span>The gateway is dressed, the “Licensed house” and “Fine wine” signs are lit, and the banner flies.</span>`)
-          : L(`<b>礼成</b><span>两通圣教序碑已立于南门东西两龛。</span>`, `<b>Done</b><span>The two Preface steles stand in the niches either side of the south gate.</span>`);
-        else cap.innerHTML = L(`<b>落成</b><span>${model.steps.length} 道工序、${model.components.length} 个构件，全部完工。</span><button id="hang" class="primary">${tpl.cerBtn[0]}</button>`,
-          `<b>Complete</b><span>${model.steps.length} steps, ${model.components.length} components.</span><button id="hang" class="primary">${tpl.cerBtn[1]}</button>`);
+        if (ceremony && tpl.cer) cap.innerHTML = `<b>${L(tpl.cer[0], tpl.cer[1])}</b><span>${ceremony.say}</span>`;
+        else if (plaqueHung && model.plaque && tpl.cerDone) cap.innerHTML = L(tpl.cerDone[0], tpl.cerDone[1]);
+        else { const btn = model.plaque && tpl.cerBtn ? L(`<button id="hang" class="primary">${tpl.cerBtn[0]}</button>`, `<button id="hang" class="primary">${tpl.cerBtn[1]}</button>`) : '';
+          cap.innerHTML = L(`<b>落成</b><span>${model.steps.length} 道工序、${model.components.length} 个构件，全部完工。</span>`, `<b>Complete</b><span>${model.steps.length} steps, ${model.components.length} components.</span>`) + btn; }
       }
       else {
         const s = model.steps[curStep];
@@ -545,7 +521,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     if (v === 'persp') {
       camera = persp;
       const dist = (H * 1.9 + 20) * (persp.aspect < 0.8 ? 1.55 : 1);
-      persp.position.set(dist * 0.62, H * 0.5, dist * 0.78 * (tpl.id === 'jiulou' ? -1 : 1)); // 酒楼正门朝南，从东南看
+      persp.position.set(dist * 0.62, H * 0.5, dist * 0.78 * (tpl.frontSouth ? -1 : 1)); // 正门朝南的建筑从东南看
       controls.enableRotate = true;
     } else {
       camera = ortho;
@@ -679,7 +655,8 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   function makeRuler() {
     const H = model.stats.totalHeight;
     const g = new THREE.Group();
-    const x = model.stats.plinthW / 2 + 5, z = -6;
+    const ls = Math.min(2.2, Math.max(0.45, H * 0.04)); // 小建筑的标尺字也小一些
+    const x = model.stats.plinthW / 2 + Math.min(5, 1 + H * 0.12), z = -Math.min(6, H * 0.15);
     g.position.set(x, 0, z);
     // 标杆
     // 标杆随施工一节节接高：几何体原点在底部，按当前高度拉伸
@@ -691,16 +668,16 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     for (let m = 0; m <= Math.ceil(H + 2); m++) {
       const len = m % 10 === 0 ? 2.2 : m % 5 === 0 ? 1.4 : 0.7;
       pts.push(-0.2, m, 0.2, -0.2 - len, m, 0.2);
-      if (m % 10 === 0) { const l = label(`${m} ${L('米', 'm')}`, 2.2); l.position.set(-6.5, m, 0.2); l.userData.m = m; labels.push(l); g.add(l); }
+      if (m % 10 === 0) { const l = label(`${m} ${L('米', 'm')}`, ls); l.position.set(-ls * 3, m, 0.2); l.userData.m = m; labels.push(l); g.add(l); }
     }
     const ticks = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({ color: 0x2b2520 }));
     g.add(ticks);
-    const cur = label(`0.0 ${L('米', 'm')}`, 2.2, '#fff', 'rgba(184,53,42,.95)'); g.add(cur);
+    const cur = label(`0.0 ${L('米', 'm')}`, ls, '#fff', 'rgba(184,53,42,.95)'); g.add(cur);
     // 环绕塔身的高度线
     const hx = model.stats.halfX ?? model.params.baseWidth * 0.62 + model.params.eaveOut, hz = model.stats.halfZ ?? hx;
     const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-hx, 0, -hz, hx, 0, -hz, hx, 0, hz, -hx, 0, hz], 3)), new THREE.LineBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.8 }));
     ring.position.x = -x; ring.position.z = -z; g.add(ring);
-    ruler = { g, pole, ticks, labels, cur, ring, last: -1 };
+    ruler = { g, pole, ticks, labels, cur, ring, last: -1, ls };
     group.add(g);
   }
   function updateRuler(h) {
@@ -710,14 +687,14 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     ruler.pole.scale.y = Math.max(0.001, h + 0.8);
     ruler.ticks.geometry.setDrawRange(0, (Math.floor(h) + 1) * 2);
     for (const l of ruler.labels) l.visible = l.userData.m <= h;
-    ruler.cur.position.set(3.6, h + 0.6, 0.2);
+    ruler.cur.position.set(ruler.ls * 1.65, h + ruler.ls * 0.3, 0.2);
     ruler.ring.position.y = h;
     ruler.ring.visible = h > 0.05 && time < model.timing.total;
     const v = h.toFixed(1);
     if (v !== ruler.last) {
       ruler.last = v;
       const old = ruler.cur;
-      const nl = label(`${v} ${L('米', 'm')}`, 2.2, '#fff', 'rgba(184,53,42,.95)');
+      const nl = label(`${v} ${L('米', 'm')}`, ruler.ls, '#fff', 'rgba(184,53,42,.95)');
       nl.position.copy(old.position);
       ruler.g.remove(old); old.material.map.dispose(); old.material.dispose();
       ruler.g.add(nl); ruler.cur = nl;
@@ -747,7 +724,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     const cal = calendar(t.labor, est.assume);
     const day = t.labor > 0 ? cal.day + extraDays : 0;
     const isDay = skyPhase > 0.02 && skyPhase < 0.52;
-    const rows = tpl.id === 'jiulou' ? [
+    const rows = tpl.materials ? [
       [L('木料', 'Timber'), `${t.wood.toFixed(1)} ${L('方', 'm³')}`],
       [L('瓦', 'Roof tiles'), `${wan(t.tile)}${L(' 片', '')}`],
       [L('石料', 'Stone'), `${t.stone.toFixed(0)} ${L('方', 'm³')}`],
@@ -765,7 +742,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       [L('人工', 'Labor'), `${wan(t.labor)} ${L('工日', 'worker-days')}`],
     ];
     if (withPlaque && P.kind === 'opening') rows.push([L('灯箱招牌', 'Lightbox signs'), `${P.signs}${L(' 座', '')}`], [L('酒旗', 'Wine banner'), `${P.banners}${L(' 面', '')}`], [L('彩帛', 'Coloured silk'), `${P.silk} ${L('匹', 'bolts')}`], [L('爆竹', 'Firecrackers'), `${P.firecrackers}${L(' 挂', ' strings')}`]);
-    else if (withPlaque) rows.push([L('圣教序碑', 'Steles'), `${P.steles}${L(' 通', '')}`], [L('碑石', 'Stone'), `${P.stone.toFixed(1)} ${L('方', 'm³')}`], [L('红绸', 'Red silk'), `${P.silk} ${L('匹', 'bolts')}`]);
+    else if (withPlaque && P.kind === 'steles') rows.push([L('圣教序碑', 'Steles'), `${P.steles}${L(' 通', '')}`], [L('碑石', 'Stone'), `${P.stone.toFixed(1)} ${L('方', 'm³')}`], [L('红绸', 'Red silk'), `${P.silk} ${L('匹', 'bolts')}`]);
     $('#hud-rows').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
     $('#hud-day').innerHTML = day
       ? `<span class="sun ${isDay ? 'd' : 'n'}" aria-hidden="true"></span>` + L(`${tpl.era[0]}${cal.year === 1 ? '元' : NUM[cal.year] || cal.year}年${MONTH[cal.month - 1]}月 · 第 ${day} 日`, `${tpl.era[1]} year ${cal.year}, month ${cal.month} · Day ${day}`)
@@ -774,8 +751,8 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 
   // ---------- 界面 ----------
   const paramsHTML = () => Object.entries(tpl.gen.PARAM_DEFS).map(([k, d]) => `
-    <label class="row" title="${L(d.hint || '', PARAM_HINT_EN[`${tpl.id}.${k}`] || PARAM_HINT_EN[k] || '')}">
-      <span class="name">${L(d.label, PARAM_EN[k])}</span><output id="o-${k}"></output>
+    <label class="row" title="${L(d.hint || '', d.hintEn || PARAM_HINT_EN[`${tpl.id}.${k}`] || PARAM_HINT_EN[k] || '')}">
+      <span class="name">${L(d.label, d.labelEn || PARAM_EN[k] || d.label)}</span><output id="o-${k}"></output>
       <input type="range" id="p-${k}" min="${d.min}" max="${d.max}" step="${d.step}">
     </label>`).join('') + `<label class="row color"><span class="name">${L(tpl.color[0], tpl.color[1])}</span><input type="color" id="p-brickColor"></label>`;
   $('#params').innerHTML = paramsHTML();
@@ -792,7 +769,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     const k = e.target.id.slice(2);
     if (k === 'brickColor') {
       params.brickColor = e.target.value;
-      if (tpl.id === 'jiulou') { for (const [t, d] of Object.entries(JL_MAT)) if (d.col === 'paint' && realMats[t]) realMats[t].color.set(params.brickColor).multiplyScalar(d.k ?? 1); return; }
+      if (tpl.materials) { for (const [t, d] of Object.entries(tpl.materials)) if (d.color === 'paint' && realMats[t]) realMats[t].color.set(params.brickColor).multiplyScalar(d.k ?? 1); return; }
       for (const [t, m] of Object.entries(realMats)) if (!t.startsWith('finial') && t !== 'beam' && t !== 'plank' && t !== 'stairWood' && t !== 'post') m.color.set(params.brickColor).multiplyScalar(TYPE_TINT[t] ?? 1);
       return;
     }
@@ -821,9 +798,9 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     applyTplText();
     setStage('paper');
     setView('persp');
-    try { history.replaceState(null, '', '#' + [tpl.id === 'dayanta' ? '' : tpl.id, lang].filter(Boolean).join('-')); } catch {}
+    try { history.replaceState(null, '', '#' + [tpl.id === TPL_IDS[0] ? '' : tpl.id, lang].filter(Boolean).join('-')); } catch {}
   }
-  $$('[data-tpl]').forEach(b => b.addEventListener('click', () => setTemplate(b.dataset.tpl)));
+  $('#tpl-seg').addEventListener('click', e => { const b = e.target.closest('[data-tpl]'); if (b) setTemplate(b.dataset.tpl); });
   $('#commit').addEventListener('click', () => setStage('build'));
   $('#back').addEventListener('click', () => { setStage('paper'); });
   $$('.stage-tab').forEach(b => b.addEventListener('click', () => {
@@ -1004,6 +981,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       new THREE.LineBasicMaterial({ color: 0x8a6a3a, transparent: true }));
     ropes.visible = false; group.add(ropes);
     makeConfetti();
+    if (!model.plaque) return; // 没有落成仪式的建筑
     if (model.plaque.kind === 'opening') { makeOpening(); return; }
     const S = model.plaque.steles;
     steles = S.map(st => {
@@ -1030,7 +1008,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   const smooth = t => t * t * (3 - 2 * t);
   const clamp01 = v => Math.max(0, Math.min(1, v));
   function startCeremony() {
-    if (ceremony || stage !== 'build') return;
+    if (ceremony || stage !== 'build' || !model.plaque) return;
     playing = false; follow = false; $('#follow').checked = false;
     setView('persp');
     if (autoSky) applySky(0.3);
@@ -1048,6 +1026,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   // 仪式机位：立碑看南门两龛；开张看门面、招牌和望竿
   function cerCam() {
     const C = model.plaque;
+    if (!C) { const H = model.stats.totalHeight; return { camTo: new THREE.Vector3(H * 0.5, H * 0.45, -H * 1.5 - 10), tgtTo: new THREE.Vector3(0, H * 0.4, 0) }; }
     if (C.kind === 'opening') {
       const [cx, ph, cz] = C.center;
       const tgtTo = new THREE.Vector3(cx - 1, ph + 5.2, cz);
@@ -1087,6 +1066,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       camera.position.lerpVectors(ceremony.camFrom, camTo, k);
       controls.target.lerpVectors(ceremony.tgtFrom, tgtTo, k);
     }
+    if (!model.plaque) return '';
     if (model.plaque.kind === 'opening') return openingAt(t);
     const S = model.plaque.steles, st0 = S[0];
     plaque.visible = true;
@@ -1244,18 +1224,17 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       g.font = `${S * 0.034}px "Noto Sans SC",sans-serif`; g.fillStyle = '#c9c0b0';
       g.fillText(over.stepEn && lang === 'en' ? over.stepEn : over.step, pad + S * 0.035, H - pad - S * 0.05);
     } else if (over.kind === 'stele') {
-      const op = tpl.id === 'jiulou';
-      vtext(g, op ? '开张' : '立碑', W - S * 0.12, S * 0.08, S * 0.08, '#f3ecdc');
-      vtext(g, op ? '正店香醪' : '雁塔圣教序', W - S * 0.22, S * 0.1, S * 0.04, '#f3ecdc', 1.2);
-      if (lang === 'en') { g.fillStyle = '#f3ecdc'; g.font = `${S * 0.032}px "Noto Serif SC",serif`; g.textAlign = 'right'; g.fillText(op ? 'Grand opening, Bianjing' : 'Raising the Tang steles, 653', W - S * 0.06, H - S * 0.08); }
+      const cf = tpl.cerFilm || ['落成', '', 'Complete'];
+      vtext(g, cf[0], W - S * 0.12, S * 0.08, S * 0.08, '#f3ecdc');
+      vtext(g, cf[1], W - S * 0.22, S * 0.1, S * 0.04, '#f3ecdc', 1.2);
+      if (lang === 'en') { g.fillStyle = '#f3ecdc'; g.font = `${S * 0.032}px "Noto Serif SC",serif`; g.textAlign = 'right'; g.fillText(cf[2], W - S * 0.06, H - S * 0.08); }
     } else if (over.kind === 'end') {
       const cx = W / 2;
       vtext(g, film.title, cx, H * 0.2, S * 0.16, ink);
       g.fillStyle = '#5a5048'; g.font = `${S * 0.036}px "Noto Serif SC",serif`; g.textAlign = 'center';
       const hh = model.stats.totalHeight.toFixed(1), fl = model.params.floors;
-      g.fillText(tpl.id === 'jiulou'
-        ? L(`通高 ${hh} 米 · ${fl} 层 · 面阔 ${model.params.baysX} 间`, `A Song restaurant tower · ${hh} m · ${fl} floors`)
-        : L(`通高 ${hh} 米 · ${fl} 层 · 248 阶`, `Giant Wild Goose Pagoda · ${hh} m · ${fl} floors · 248 steps`), cx, H * 0.2 + film.title.length * S * 0.175 + S * 0.06);
+      const el = (tpl.endLine || ['通高 {h} 米 · {floors} 层', '{h} m · {floors} floors']).map(x => x.replace('{h}', hh).replace('{floors}', fl));
+      g.fillText(L(el[0], el[1]), cx, H * 0.2 + film.title.length * S * 0.175 + S * 0.06);
       seal(g, cx + S * 0.14, H * 0.2 + film.title.length * S * 0.17 - S * 0.12, S * 0.11, '营造之印');
       g.font = `${S * 0.026}px "Noto Sans SC",sans-serif`; g.fillStyle = '#8a8076';
       g.fillText(L('营造 · 中式古建搭建实验', 'Yingzao · building Chinese architecture in code'), cx, H - S * 0.06);

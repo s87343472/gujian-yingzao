@@ -6,6 +6,16 @@
 
 ![Ink drawing](public/og-paper.png)
 
+## How to use it
+
+1. Open https://s87343472.github.io/gujian-yingzao/ (language toggle top-right).
+2. **Drawing**: pick a building under "Building" and drag the sliders. Switch to front, side or plan views, or cut a section.
+3. **Finalize & build**: press Build and watch it go up in historical order. Drag the timeline or skip to the end; the panel bottom-right tallies materials and days.
+4. **Ceremony**: when it's finished, raise the steles (pagoda) or open for business (restaurant).
+5. **Film**: choose portrait or landscape and 15/30/60 s, then Export MP4 and Save. Use a recent Chrome or Edge.
+
+Camera: drag to rotate, right-drag to pan, scroll to zoom toward the cursor, double-click to recenter. Add `#jiulou` to the URL to open the restaurant, `#en` for English.
+
 ## What it does
 
 - **Drawing**: an ink line drawing on rice paper, with perspective, front, side and plan views. Sliders for floors, base width, taper and eaves update it live.
@@ -37,6 +47,12 @@ Dimensions and structure follow published sources where possible; guesses are ma
 - Core chamber about 6.8 m square with 1.8 m passages (Boerschmann's survey).
 - 248 stairs on a timber frame; stepped-brick pyramidal roof.
 - Build order after Fei Yang (Ohio State University, 2016) and Yang Hongxun.
+
+## Contribute a building
+
+Copy `src/generator/example-pavilion.js` (a square pavilion), turn it into your building, register it in `src/generator/registry.js`, write `data/<id>.md` with sources and guesses, and open a pull request.
+
+Every PR is reviewed automatically: no intersecting or floating parts, bottom-up construction in historical order, every slider safe at its min and max, a pure generator with no network or DOM access, sources documented, and only building files added. A building that passes is merged after a quick look at the sources, and the site updates itself. Details in [CONTRIBUTING.md](CONTRIBUTING.md#english).
 
 ## Run locally
 

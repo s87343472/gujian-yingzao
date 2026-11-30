@@ -1,0 +1,37 @@
+name: 自动审核
+
+# 每个拉取请求都会跑：全部检查 + 构建 + 改动范围检查。
+# 用 pull_request 触发：只有读权限、拿不到任何密钥，外部代码在这里跑是安全的。
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: 检查与构建
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: 全部检查（无穿插、无悬空、施工顺序、资料文档……）
+        run: npm run check
+      - name: 构建单文件网页
+        run: npm run build
+      - name: 改动范围（只改了建筑相关文件才算“新建筑投稿”）
+        if: github.event_name == 'pull_request'
+        run: node scripts/pr-scope.js origin/${{ github.base_ref }}
+      - name: 上传构建结果，审核时可以下载打开预览
+        uses: actions/upload-artifact@v4
+        with:
+          name: preview-index-html
+          path: dist/index.html

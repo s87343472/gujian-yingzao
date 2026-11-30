@@ -81,8 +81,36 @@ function estimateJiulou(model, A) {
   return { per, total, plaque, assume: A };
 }
 
+// 新模板通用估算：按 META.materials 里每种构件的 kind（wood / stone / brick / tile / earth / platform）
+function estimateGeneric(model, A) {
+  const M = model.meta.materials || {};
+  const { plinthW, plinthD } = model.stats;
+  const per = model.components.map(c => {
+    const r = { brick: 0, mortar: 0, earth: 0, wood: 0, nails: 0, poles: 0, labor: 0, tile: 0, stone: 0 };
+    const d = M[c.type] || {};
+    let V = vol(c) * (d.fill ?? 1);
+    if (c.shape === 'cyl') V *= Math.PI / 4;
+    const area = (c.max[0] - c.min[0]) * (c.max[2] - c.min[2]);
+    if (d.kind === 'wood') { r.wood = V; r.labor = V * A.laborWood; }
+    else if (d.kind === 'stone') { r.stone = V; r.labor = V * A.laborStone; }
+    else if (d.kind === 'earth') { r.earth = V; r.labor = V * A.laborEarth; }
+    else if (d.kind === 'brick') { const bv = 0.37 * 0.18 * 0.065; r.brick = V * 0.85 / bv; r.mortar = V * 0.15; r.labor = V * 2.5; }
+    else if (d.kind === 'tile') { const S = area * 1.2; r.tile = S * A.tilesPerM2; r.wood = S * A.roofWoodPerM2; r.labor = S * A.laborRoofPerM2; }
+    else if (d.kind === 'platform') {
+      const h = c.max[1] - c.min[1], core = Math.max(0, plinthW - 2 * A.stoneFacing) * Math.max(0, plinthD - 2 * A.stoneFacing) * h;
+      r.earth = core; r.stone = Math.max(0, V - core); r.labor = core * A.laborEarth + r.stone * A.laborStone;
+    }
+    return r;
+  });
+  const total = sumAll(per);
+  const plaque = { kind: 'none', labor: 0, days: 0 };
+  const start = model.meta.start || [1, 3];
+  return { per, total, plaque, assume: { ...A, startYear: start[0], startMonth: start[1] } };
+}
+
 export function estimate(model, A) {
   if (model.meta && model.meta.id === 'jiulou') return estimateJiulou(model, A || ASSUME_JIULOU);
+  if (model.meta && model.meta.id !== 'dayanta') return estimateGeneric(model, A || ASSUME_JIULOU);
   A = A || ASSUME;
   const brickVol = A.brick[0] * A.brick[1] * A.brick[2];
   const { plinthW, plinthD } = model.stats;

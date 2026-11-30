@@ -1,6 +1,22 @@
 // 大雁塔生成器：参数 → 构件清单。纯函数，不依赖 three.js。
 // 坐标：y 向上，+z 为北，+x 为西（右手系：面朝北时东在右手边 = -x）。单位：米。
 
+export const META = {
+  id: 'dayanta',
+  name: ['大雁塔', 'Giant Wild Goose Pagoda'], short: ['大雁塔', 'Wild Goose Pagoda'], kind: ['唐 · 砖塔', 'Tang brick pagoda'],
+  slip: ['大雁塔图样', '慈恩寺 · 唐永徽三年'], filmTitle: '大雁塔', era: ['永徽', 'Yonghui'], color: ['砖色', 'Brick color'],
+  reset: ['恢复实测体量', 'Reset to measured size'],
+  note: ['体量（层数、底边、塔基、塔刹、通高）取自实测；各层高度、顶层宽、墙厚、开间等细部为推测。', 'Overall size and floor heights come from surveys; some details (upper core rooms, post count, stele size) are estimates — see data/dayanta.md.'],
+  cer: ['立碑', 'Raising the steles'], cerBtn: ['举行立碑仪式', 'Raise the steles'],
+  cerDone: ['<b>礼成</b><span>两通圣教序碑已立于南门东西两龛。</span>', '<b>Done</b><span>The two Preface steles stand in the niches either side of the south gate.</span>'],
+  cerFilm: ['立碑', '雁塔圣教序', 'Raising the Tang steles, 653'],
+  endLine: ['通高 {h} 米 · {floors} 层 · 248 阶', 'Giant Wild Goose Pagoda · {h} m · {floors} floors · 248 steps'],
+  filmNote: ['分镜：宣纸图样 → 墨线化为工地 → 营造延时（含日升日落、工期与高度）→ 落成环绕 → 立碑 → 题字盖印落款。', 'Shots: ink drawing → becomes the site → time-lapse build (day and night, schedule, height) → orbit → steles → seal and title.'],
+  frontSouth: false,
+  // 大雁塔的砖、木材质由界面内置（砖色可调），这里不另列
+  overlapAllowed: [[['beam'], ['eaveIn', 'eaveOut']]],
+};
+
 export const PARAM_DEFS = {
   floors:       { label: '层数',       min: 1,   max: 13,  step: 1,    def: 7 },
   baseWidth:    { label: '底层边长',   min: 10,  max: 40,  step: 0.5,  def: 25.5, unit: '米' },
@@ -336,6 +352,7 @@ export function generate(input) {
 
   const timing = schedule(comps, steps);
   return {
+    meta: META,
     params: P,
     timing,
     plaque,

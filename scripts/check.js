@@ -2,6 +2,9 @@
 import { generate, defaultParams } from '../src/generator/dayanta.js';
 import { estimate, calendar } from '../src/generator/estimate.js';
 import * as Jiulou from '../src/generator/jiulou.js';
+import * as Pavilion from '../src/generator/example-pavilion.js';
+import { TEMPLATES } from '../src/generator/registry.js';
+import { readFileSync, existsSync } from 'node:fs';
 
 const EPS = 1e-4;
 let failed = 0;
@@ -13,15 +16,11 @@ const ok = (name, cond, detail = '') => {
 const overlap1 = (a0, a1, b0, b1) => Math.min(a1, b1) - Math.max(a0, b0);
 
 // 唯一允许的穿插：木梁梁头砌入出檐砖层（梁头入墙）
-const embedded = (a, b) => {
-  if ([a.type, b.type].includes('beam') && ['eaveIn', 'eaveOut'].includes(a.type === 'beam' ? b.type : a.type)) return true;
-  // 酒楼：檐、屋顶是斜面，包围盒罩住下面的铺作、橑檐枋、梁头，实际不相交
-  const roofy = ['eaveRoof', 'roof'];
-  const under = ['ludou', 'huagong', 'linggong', 'ring', 'beam', 'innerColumn'];
-  const [r, o] = roofy.includes(a.type) ? [a, b] : [b, a];
-  return roofy.includes(r.type) && under.includes(o.type);
-};
-function findIntersections(comps) {
+// 允许的穿插由各模板在 META.overlapAllowed 里声明，例如大雁塔“木梁梁头砌入出檐砖层”
+const allowedBy = meta => (a, b) => (meta?.overlapAllowed || []).some(([A, B]) =>
+  (A.includes(a.type) && B.includes(b.type)) || (A.includes(b.type) && B.includes(a.type)));
+function findIntersections(comps, meta) {
+  const embedded = allowedBy(meta);
   const bad = [];
   for (let i = 0; i < comps.length; i++) {
     const a = comps[i];
@@ -57,7 +56,7 @@ function sizeOk(comps) {
 
 function c1(result, tag) {
   const { components } = result;
-  const inter = findIntersections(components);
+  const inter = findIntersections(components, result.meta);
   const floating = findFloating(components);
   const desc = inter.length ? `穿插 ${inter.length} 处，例：${inter[0][0].type}#${inter[0][0].id} × ${inter[0][1].type}#${inter[0][1].id}`
     : floating.length ? `悬空 ${floating.length} 个，例：${floating[0].type}#${floating[0].id}` : `${components.length} 个构件`;
@@ -264,6 +263,96 @@ ok('C3c 默认速度全程 150–240 秒', base.timing.total >= 150 && base.timi
   ok('J6 酒楼用料：木料、瓦、人工大于 0', e.total.wood > 0 && (e.total.tile || 0) > 0 && e.total.labor > 0,
     `木 ${e.total.wood.toFixed(0)} 方，瓦 ${Math.round(e.total.tile || 0)} 片`);
   ok('J7 酒楼生成器是纯函数', JSON.stringify(Jiulou.generate(Jiulou.defaultParams())) === JSON.stringify(J));
+}
+
+// ===== 每个建筑模板都要过的通用检查（新贡献的建筑自动适用）=====
+const BUILTIN = ['dayanta', 'jiulou']; // 这两个的英文工序说明写在界面里，新模板要在 step 里写 titleEn
+function generic(mod, { starter = false } = {}) {
+  const M = mod.META || {};
+  const tag = `[${M.id || '?'}]`;
+  const pair = v => Array.isArray(v) && v.length === 2 && v.every(x => typeof x === 'string' && x.trim());
+  const need = ['name', 'short', 'kind', 'slip', 'era', 'color', 'reset', 'note', 'filmNote'];
+  const missing = need.filter(k => !pair(M[k]));
+  if (!(typeof M.filmTitle === 'string' && M.filmTitle.length >= 1 && [...M.filmTitle].length <= 6)) missing.push('filmTitle');
+  ok(`G1 ${tag} META 齐全：id 为小写字母数字，中英文名称、说明、题签齐全`, /^[a-z][a-z0-9]*$/.test(M.id || '') && !missing.length, missing.join(', '));
+  ok(`G1 ${tag} 导出 PARAM_DEFS、defaultParams、generate`, typeof mod.generate === 'function' && typeof mod.defaultParams === 'function' && mod.PARAM_DEFS);
+  let badDef = '';
+  for (const [k, d] of Object.entries(mod.PARAM_DEFS || {})) {
+    if (!(d.label && d.min < d.max && d.def >= d.min && d.def <= d.max && d.step > 0)) badDef = k;
+    if (!BUILTIN.includes(M.id) && !d.labelEn) badDef = `${k} 缺 labelEn`;
+  }
+  ok(`G2 ${tag} 参数定义合法（有名称、min<max、默认值在范围内）`, !badDef, badDef);
+
+  const R = mod.generate(mod.defaultParams());
+  const r = c1(R, '默认');
+  ok(`G3 ${tag} 默认参数：有构件、无穿插、无悬空`, r.pass, r.desc);
+  const ids = R.components.every((c, i) => c.id === i);
+  const used = new Set(R.components.map(c => c.step));
+  ok(`G3 ${tag} 构件编号连续，每个构件属于一道工序，每道工序都有构件`, ids && used.size === R.steps.length && R.components.every(c => c.step >= 0 && c.step < R.steps.length));
+  if (M.materials) {
+    const unknown = [...new Set(R.components.map(c => c.type))].filter(t => !M.materials[t]);
+    ok(`G3 ${tag} 每种构件都在 META.materials 里有材质`, !unknown.length, unknown.join(', '));
+  } else ok(`G3 ${tag} 新模板必须提供 META.materials`, BUILTIN.includes(M.id));
+  const noEn = R.steps.filter(st => !st.title || !st.desc || (!BUILTIN.includes(M.id) && !st.titleEn));
+  ok(`G3 ${tag} 每道工序有中文标题、说明和英文标题`, !noEn.length, noEn[0] ? noEn[0].title : '');
+  ok(`G3 ${tag} stats 有通高、台基宽深`, R.stats && R.stats.totalHeight > 0 && R.stats.plinthW > 0 && R.stats.plinthD > 0);
+
+  // 每个参数取最小、最大值（其余默认）都要满足无穿插、无悬空
+  let sweep = '';
+  for (const [k, d] of Object.entries(mod.PARAM_DEFS)) {
+    for (const v of [d.min, d.max]) {
+      const c = c1(mod.generate({ ...mod.defaultParams(), [k]: v }), `${k}=${v}`);
+      if (!c.pass && !sweep) sweep = c.desc;
+    }
+  }
+  ok(`G4 ${tag} 每个参数取最小、最大值都无穿插、无悬空`, !sweep, sweep);
+
+  // 同一道工序里从下往上出现；工序不交叠；全程不超过 240 秒
+  let order = '';
+  const T = R.timing;
+  for (let si = 0; si < R.steps.length && !order; si++) {
+    const list = R.components.filter(c => c.step === si);
+    for (const a of list) for (const b of list) if (!order && a.min[1] < b.min[1] - 1e-6 && T.items[a.id].t0 > T.items[b.id].t0 + 1e-9) order = `${R.steps[si].title}：#${a.id} 比上方的 #${b.id} 晚出现`;
+    if (si && T.steps[si].start < T.steps[si - 1].end - 1e-9) order = '工序时间交叠';
+  }
+  ok(`G5 ${tag} 施工从下往上、工序不交叠、全程不超过 240 秒`, !order && T.total > 0 && T.total <= 240, order || `${T.total.toFixed(0)} 秒`);
+
+  if (R.plaque && R.plaque.items) {
+    let hit = '';
+    for (const it of R.plaque.items) {
+      const box = { min: [it.cx - it.w / 2, it.cy - it.h / 2, it.cz - it.d / 2], max: [it.cx + it.w / 2, it.cy + it.h / 2, it.cz + it.d / 2] };
+      const h = R.components.find(c => [0, 1, 2].every(k => Math.min(c.max[k], box.max[k]) - Math.max(c.min[k], box.min[k]) > 1e-4));
+      if (h) hit = `${it.title} 与 ${h.type}#${h.id} 相交`;
+    }
+    ok(`G6 ${tag} 落成仪式的物件不与构件穿插`, !hit, hit);
+  }
+  if (R.plaque) ok(`G6 ${tag} 有落成仪式就要有仪式文字`, ['cer', 'cerBtn', 'cerDone'].every(k => pair(M[k])) && Array.isArray(M.cerFilm));
+
+  ok(`G7 ${tag} 生成器是纯函数（同参数结果一致）`, JSON.stringify(mod.generate(mod.defaultParams())) === JSON.stringify(R));
+
+  // 生成器源码只能是纯计算：不碰网络、页面、随机数、时间，不动态执行代码
+  const file = new URL(`../src/generator/${starter ? 'example-pavilion' : M.id}.js`, import.meta.url);
+  const src = existsSync(file) ? readFileSync(file, 'utf8') : '';
+  const banned = [/\bfetch\s*\(/, /XMLHttpRequest/, /\bdocument\./, /\bwindow\./, /\beval\s*\(/, /new\s+Function/, /Math\.random/, /Date\.now|new Date/, /import\s*\(/, /\bimport\s[^;]*from\s*['"](?!\.\/)/, /localStorage|indexedDB|WebSocket|navigator\./];
+  const hitBan = banned.find(re => re.test(src));
+  ok(`G8 ${tag} 生成器文件是 src/generator/${starter ? 'example-pavilion' : M.id}.js，只做纯计算（无网络、页面、随机、时间、动态代码）`, !!src && !hitBan, hitBan ? `命中 ${hitBan}` : '');
+
+  if (!starter) {
+    const doc = new URL(`../data/${M.id}.md`, import.meta.url);
+    const text = existsSync(doc) ? readFileSync(doc, 'utf8') : '';
+    const srcPart = text.split(/^##\s*来源/m)[1] || '';
+    ok(`G9 ${tag} data/${M.id}.md 存在，写了“有出处的”“推测的”和“## 来源”（至少一条）`, /推测/.test(text) && /^\s*-\s+\S/m.test(srcPart), text ? '' : '缺文件');
+  }
+}
+const seen = new Set();
+for (const mod of TEMPLATES) {
+  ok(`G0 [${mod.META?.id}] 模板 id 不重复`, !seen.has(mod.META?.id)); seen.add(mod.META?.id);
+  generic(mod);
+}
+generic(Pavilion, { starter: true });
+{
+  const e = estimate(Pavilion.generate(Pavilion.defaultParams()));
+  ok('G10 [pavilion] 示例模板的通用用料估算：木料、瓦、人工大于 0', e.total.wood > 0 && e.total.tile > 0 && e.total.labor > 0);
 }
 
 // 纯函数：同样参数两次结果一致
