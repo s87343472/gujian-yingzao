@@ -6,8 +6,8 @@
 <title>营造 · 大雁塔</title>
 <meta name="description" content="在浏览器里按史料一砖一木重建大雁塔：宣纸图样推敲形制，定稿后先立木构架、再一皮皮砌墙、叠涩出檐、架梁铺板、安木梯，最后立碑落成，并导出古风短视频。">
 <meta property="og:type" content="website">
-<meta property="og:title" content="营造 · 大雁塔 — 按史料一砖一木重建">
-<meta property="og:description" content="宣纸图样 → 木构架先行 → 分皮砌墙 → 叠涩出檐 → 248 阶木梯 → 立碑落成，一键导出古风短片。">
+<meta property="og:title" content="营造 Yingzao · Rebuilding the Giant Wild Goose Pagoda, brick by brick">
+<meta property="og:description" content="Ink drawing → timber frame → brick courses → corbelled eaves → 248 wooden stairs → steles. Follows the historical build order; exports a short film. 中英双语。">
 <meta property="og:url" content="https://s87343472.github.io/gujian-yingzao/">
 <meta property="og:image" content="https://s87343472.github.io/gujian-yingzao/og-paper.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -27,7 +27,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#15161a;color:var(--in
 #view{position:fixed;inset:0}
 #view canvas{display:block;width:100%;height:100%}
 aside{position:fixed;left:14px;top:14px;bottom:14px;width:300px;background:var(--panel);backdrop-filter:blur(10px);border:1px solid var(--line);border-radius:14px;display:flex;flex-direction:column;overflow:hidden;transition:transform .3s}
-header{padding:16px 18px 10px;border-bottom:1px solid var(--line);position:relative}
+header{padding:16px 70px 10px 18px;border-bottom:1px solid var(--line);position:relative}
 h1{font:900 26px/1.1 "Noto Serif SC",serif;margin:0;letter-spacing:.04em}
 h1 small{font:500 13px "Noto Sans SC";color:var(--mute);letter-spacing:0;margin-left:8px}
 #stats{color:var(--mute);font-size:12px;margin-top:6px}
@@ -93,10 +93,12 @@ body[data-stage=build] #hud{display:block}
 #toast{position:fixed;top:18px;left:50%;transform:translate(-50%,-90px);background:#2a2420;border:1px solid var(--red);padding:10px 16px;border-radius:10px;transition:transform .3s;max-width:90vw}
 #toast.show{transform:translate(-50%,0)}
 #toggle-panel{display:none}
+#lang{position:absolute;right:14px;top:14px;min-height:32px;padding:4px 10px;font-size:13px}
 @media (max-width:760px){
   aside{left:8px;right:8px;top:auto;bottom:8px;width:auto;height:50vh}
   body.panel-closed aside{transform:translateY(calc(100% - 64px))}
   #toggle-panel{display:block;position:absolute;right:12px;top:12px;min-height:36px;padding:4px 10px}
+  #lang{right:84px;top:12px}
   #bar{left:8px;right:8px;top:8px;bottom:auto}
   body:not(.panel-closed) #caption{display:none}
   #title-slip{font-size:30px;right:14px;top:14px}#title-slip small{font-size:15px}
@@ -123,6 +125,7 @@ body[data-stage=build] #hud{display:block}
       <button class="stage-tab" disabled title="下一步做"><b>三</b>装修</button>
       <button class="stage-tab" data-stage="film"><b>四</b>出片</button>
     </div>
+    <button id="lang" class="ghost" aria-label="中文 / English">EN</button>
     <button id="toggle-panel" class="ghost">收起</button>
   </header>
   <div class="scrollbox">

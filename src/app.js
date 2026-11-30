@@ -9,6 +9,83 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   const $$ = s => [...document.querySelectorAll(s)];
   const view = $('#view');
 
+  // ---------- 中英文 ----------
+  let lang = 'zh';
+  try { lang = localStorage.getItem('yingzao-lang') || ''; } catch {}
+  if (location.hash === '#en' || location.hash === '#zh') lang = location.hash.slice(1);
+  if (lang !== 'zh' && lang !== 'en') lang = (navigator.language || '').toLowerCase().startsWith('zh') ? 'zh' : 'en';
+  const L = (zh, en) => (lang === 'en' ? en : zh);
+  const STATIC_EN = {
+    '在图纸上推敲形制，满意了再定稿开工': 'Work out the form on paper, then finalize and start building',
+    '营造': 'Yingzao', '大雁塔': 'Giant Wild Goose Pagoda',
+    '一': '1', '二': '2', '三': '3', '四': '4',
+    '图纸': 'Drawing', '装修': 'Interior', '出片': 'Film', '收起': 'Hide',
+    '视图': 'View', '透视': 'Perspective', '正立面': 'Front', '侧立面': 'Side', '平面': 'Plan',
+    '形制': 'Form', '已定稿。要修改请回到图纸，施工进度会清零。': 'Finalized. To change it, go back to the drawing (build progress resets).',
+    '恢复实测体量': 'Reset to measured size',
+    '体量（层数、底边、塔基、塔刹、通高）取自实测；各层高度、顶层宽、墙厚、开间等细部为推测。': 'Overall size and floor heights come from surveys; some details (upper core rooms, post count, stele size) are estimates — see data/dayanta.md.',
+    '剖切': 'Section', '不剖切': 'No cut', '东西向剖开（看南北剖面）': 'Cut east–west', '南北向剖开（看东西剖面）': 'Cut north–south',
+    '水平剖开（平剖）': 'Horizontal cut (plan)', '任意角度': 'Any angle', '剖切位置': 'Cut position', '剖切角度': 'Cut angle',
+    '定稿开工': 'Finalize & build', '画幅': 'Format', '竖屏 9:16': 'Portrait 9:16', '横屏 16:9': 'Landscape 16:9',
+    '时长': 'Length', '15 秒': '15 s', '30 秒': '30 s', '60 秒': '60 s', '题字': 'Title',
+    '片头、落款的题名（最多 6 字）': 'Title for the opening and end card (up to 6 characters)',
+    '分镜：宣纸图样 → 墨线化为工地 → 营造延时（含日升日落、工期与高度）→ 落成环绕 → 立碑 → 题字盖印落款。': 'Shots: ink drawing → becomes the site → time-lapse build (day and night, schedule, height) → orbit → steles → seal and title.',
+    '预览': 'Preview', '导出 MP4': 'Export MP4', '逐帧渲染再编码，不会因为电脑卡而掉帧；30 秒竖屏大约需要一两分钟。': 'Rendered frame by frame, so no dropped frames on slow machines. A 30 s portrait video takes a minute or two.',
+    '保存视频': 'Save video', '天色': 'Sky', '施工时日升日落': 'Day–night cycle while building', '白天': 'Day', '黄昏': 'Dusk', '夜景': 'Night',
+    '施工速度': 'Speed', '慢': 'Slow', '正常': 'Normal', '快': 'Fast', '极快': 'Very fast',
+    '镜头跟随施工': 'Camera follows the build', '显示高度标尺': 'Show height staff', '回到图纸': 'Back to drawing',
+    '左键旋转 · 右键平移 · 滚轮朝光标缩放 · 双击设为中心': 'Drag to rotate · Right-drag to pan · Scroll zooms to cursor · Double-click to recenter',
+    '直接落成': 'Skip to end', '用料 · 工期': 'Materials · Schedule', '按 100 名工匠、一年约 290 个可施工日估算': 'Estimated with 100 workers and about 290 working days a year',
+    '下一步做': 'Coming next', '剖切方式': 'Section mode', '施工进度': 'Build progress',
+  };
+  const ART = '#title-slip, #seal';
+  const origText = new WeakMap(), origAttr = new WeakMap();
+  function applyLangStatic() {
+    document.documentElement.lang = lang === 'en' ? 'en' : 'zh-CN';
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode);
+    for (const n of nodes) {
+      if (n.parentElement.closest(ART + ', script, #caption, #hud-rows, #hud-day, #stats, #params, #toast, #film-status, #play, #clock')) continue;
+      if (!origText.has(n)) origText.set(n, n.nodeValue);
+      const zh = origText.get(n), key = zh.trim();
+      if (!key) continue;
+      const en = n.parentElement.closest('.stage-tab') && key === '营造' ? 'Build' : STATIC_EN[key];
+      n.nodeValue = lang === 'en' && en ? zh.replace(key, en) : zh;
+    }
+    for (const el of document.querySelectorAll('[title], [aria-label]')) {
+      for (const at of ['title', 'aria-label']) {
+        if (!el.hasAttribute(at)) continue;
+        const m = origAttr.get(el) || {}; if (!(at in m)) m[at] = el.getAttribute(at); origAttr.set(el, m);
+        el.setAttribute(at, lang === 'en' && STATIC_EN[m[at]] ? STATIC_EN[m[at]] : m[at]);
+      }
+    }
+    const btn = document.querySelector('#lang'); if (btn) btn.textContent = lang === 'en' ? '中文' : 'EN';
+  }
+  // 工序名称和说明的英文（按中文标题的模式对应）
+  function stepEn(st) {
+    let m;
+    const t = st.title, d = st.desc;
+    if (t === '夯筑台基') return ['Ram the earth platform', 'The square platform is rammed layer by layer and faced with brick. The whole pagoda stands on it.'];
+    if (t === '砌南面踏道') return ['Lay the south stairway', 'Brick steps on the south side lead up onto the platform.'];
+    if ((m = t.match(/^立第(\d+)层木构架$/))) return [`Floor ${m[1]}: raise the timber frame`, m[1] === '1'
+      ? 'Posts go up in the core chamber, topped by beams and floorboards. The frame is the skeleton of the pagoda and the scaffold for the masonry, which is built around it next.'
+      : `Posts, beams and boards for floor ${m[1]} go up — the timber frame stays one step ahead of the brick.`];
+    if ((m = t.match(/^砌第(\d+)层塔身$/))) { const b = (d.match(/(\d+) 间/) || [])[1]; return [`Floor ${m[1]}: build the walls`, m[1] === '1'
+      ? 'Brick courses rise one at a time. The walls are massive, leaving a core chamber about 6.8 m square with a 1.8 m arched passage on each side. Pilasters rise with the wall.'
+      : `Floor ${m[1]} is narrower. The walls rise course by course, with an arched opening on each face and pilasters dividing it into ${b || 'several'} bays.`]; }
+    if ((m = t.match(/^第(\d+)层叠涩出檐、包砌梁头$/))) return [`Floor ${m[1]}: corbelled eaves`, 'Brick courses step out to form the eave, then step back in. The beam ends are bricked into the masonry, locking the timber frame and the walls together.'];
+    if ((m = t.match(/^第(\d+)层出檐与攒尖收顶$/))) return [`Floor ${m[1]}: eaves and pyramidal roof`, 'After the eaves, the ceiling beam ends are bricked in, then flat bricks step inward course by course to close the pyramidal roof.'];
+    if ((m = t.match(/^第(\d+)层安木梯$/))) { const k = (d.match(/本层 (\d+) 阶/) || [])[1]; return [`Floor ${m[1]}: wooden stairs`, `Right-angle stairs climb around the timber posts along the chamber walls — ${k} steps on this floor. The floor above is left open at the stairwell.`]; }
+    if (t === '安装塔刹') return ['Set the finial', 'A glazed gourd-shaped finial is set on top and steadied by four iron chains to the roof corners.'];
+    return [t, d];
+  }
+  const stepTitle = st => (lang === 'en' ? stepEn(st)[0] : st.title);
+  const stepDesc = st => (lang === 'en' ? stepEn(st)[1] : st.desc);
+  const PARAM_EN = { floors: 'Floors', baseWidth: 'Base width', taper: 'Taper', bodyHeight: 'Body height', eaveOut: 'Eave overhang', eaveCourses: 'Corbel courses', plinthHeight: 'Platform height', finialHeight: 'Finial height' };
+  const PARAM_HINT_EN = { taper: 'Top floor width ÷ base width', bodyHeight: 'Above the platform up to the roof (finial excluded)' };
+  const unit = u => (u === '米' ? L('米', 'm') : u);
+
   // ---------- 渲染器、相机 ----------
   const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -140,7 +217,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   function build() {
     model = generate(params);
     params = { ...model.params, brickColor: params.brickColor };
-    if (model.warnings.length) toast(model.warnings.join('；'));
+    if (model.warnings.length) toast(L(model.warnings.join('；'), 'Some values were out of range and have been adjusted.'));
     if (group) { group.traverse(o => o.geometry?.dispose()); scene.remove(group); }
     group = new THREE.Group();
     items = [];
@@ -171,7 +248,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     });
     est = estimate(model);
     scene.add(group);
-    $('#stats').textContent = `通高 ${model.stats.totalHeight.toFixed(1)} 米 · ${model.components.length} 个构件 · ${model.steps.length} 道工序`;
+    $('#stats').textContent = L(`通高 ${model.stats.totalHeight.toFixed(1)} 米 · ${model.components.length} 个构件 · ${model.steps.length} 道工序`, `${model.stats.totalHeight.toFixed(1)} m tall · ${model.components.length} components · ${model.steps.length} steps`);
     updateSectionRange();
     render();
   }
@@ -246,15 +323,16 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       curStep = T.steps.findIndex(s => time < s.end);
       if (curStep < 0) curStep = T.steps.length - 1;
       const cap = $('#caption');
-      if (time <= 0) cap.innerHTML = `<b>工地已备好</b><span>按「开工」，从夯筑台基开始。</span>`;
+      if (time <= 0) cap.innerHTML = L(`<b>工地已备好</b><span>按「开工」，从夯筑台基开始。</span>`, `<b>The site is ready</b><span>Press Build to start with the rammed-earth platform.</span>`);
       else if (time >= T.total) {
-        if (ceremony) cap.innerHTML = `<b>立碑</b><span>${ceremony.say}</span>`;
-        else if (plaqueHung) cap.innerHTML = `<b>礼成</b><span>两通圣教序碑已立于南门东西两龛。</span>`;
-        else cap.innerHTML = `<b>落成</b><span>${model.steps.length} 道工序、${model.components.length} 个构件，全部完工。</span><button id="hang" class="primary">举行立碑仪式</button>`;
+        if (ceremony) cap.innerHTML = `<b>${L('立碑', 'Raising the steles')}</b><span>${ceremony.say}</span>`;
+        else if (plaqueHung) cap.innerHTML = L(`<b>礼成</b><span>两通圣教序碑已立于南门东西两龛。</span>`, `<b>Done</b><span>The two Preface steles stand in the niches either side of the south gate.</span>`);
+        else cap.innerHTML = L(`<b>落成</b><span>${model.steps.length} 道工序、${model.components.length} 个构件，全部完工。</span><button id="hang" class="primary">举行立碑仪式</button>`,
+          `<b>Complete</b><span>${model.steps.length} steps, ${model.components.length} components.</span><button id="hang" class="primary">Raise the steles</button>`);
       }
       else {
         const s = model.steps[curStep];
-        cap.innerHTML = `<b>第 ${curStep + 1}/${model.steps.length} 道 · ${s.title}</b><span>${s.desc}</span>`;
+        cap.innerHTML = L(`<b>第 ${curStep + 1}/${model.steps.length} 道 · ${s.title}</b><span>${s.desc}</span>`, `<b>Step ${curStep + 1}/${model.steps.length} · ${stepTitle(s)}</b><span>${stepDesc(s)}</span>`);
       }
       if (autoSky && time > 0) applySky(0.2 + time / VIS_DAY);
       updateRuler(buildTop);
@@ -264,7 +342,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       const wall1 = model.steps.findIndex(s2 => s2.title === '砌第1层塔身');
       steles.forEach(s2 => (s2.frame.visible = time >= model.timing.steps[wall1].end));
       $('#timeline').value = Math.round(time / T.total * 1000);
-      $('#play').textContent = playing ? '暂停' : time >= T.total ? '重新营造' : time > 0 ? '继续' : '开工';
+      $('#play').textContent = playing ? L('暂停', 'Pause') : time >= T.total ? L('重新营造', 'Rebuild') : time > 0 ? L('继续', 'Resume') : L('开工', 'Build');
       $('#clock').textContent = `${fmt(time / speed)} / ${fmt(T.total / speed)}`;
       if (playing && follow && buildTop > 0) {
         const ty = Math.max(model.stats.totalHeight * 0.15, buildTop);
@@ -323,7 +401,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     $('#sec-pos-row').hidden = false;
     $('#sec-ang-row').hidden = section.mode !== 'free';
     $('#sec-pos-row output').textContent = section.mode === 'h'
-      ? `离地 ${(model.stats.totalHeight * section.pos).toFixed(1)} 米`
+      ? L(`离地 ${(model.stats.totalHeight * section.pos).toFixed(1)} 米`, `${(model.stats.totalHeight * section.pos).toFixed(1)} m up`)
       : `${Math.round(section.pos * 100)}%`;
     const H = model.stats.totalHeight, W = Math.max(model.stats.plinthW, model.stats.plinthD) / 2;
     let n, c;
@@ -427,11 +505,11 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     for (let m = 0; m <= Math.ceil(H + 2); m++) {
       const len = m % 10 === 0 ? 2.2 : m % 5 === 0 ? 1.4 : 0.7;
       pts.push(-0.2, m, 0.2, -0.2 - len, m, 0.2);
-      if (m % 10 === 0) { const l = label(`${m} 米`, 2.2); l.position.set(-6.5, m, 0.2); l.userData.m = m; labels.push(l); g.add(l); }
+      if (m % 10 === 0) { const l = label(`${m} ${L('米', 'm')}`, 2.2); l.position.set(-6.5, m, 0.2); l.userData.m = m; labels.push(l); g.add(l); }
     }
     const ticks = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({ color: 0x2b2520 }));
     g.add(ticks);
-    const cur = label('0.0 米', 2.2, '#fff', 'rgba(184,53,42,.95)'); g.add(cur);
+    const cur = label(`0.0 ${L('米', 'm')}`, 2.2, '#fff', 'rgba(184,53,42,.95)'); g.add(cur);
     // 环绕塔身的高度线
     const half = model.params.baseWidth * 0.62 + model.params.eaveOut;
     const ring = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([-half, 0, -half, half, 0, -half, half, 0, half, -half, 0, half], 3)), new THREE.LineBasicMaterial({ color: 0xc0392b, transparent: true, opacity: 0.8 }));
@@ -453,7 +531,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     if (v !== ruler.last) {
       ruler.last = v;
       const old = ruler.cur;
-      const nl = label(`${v} 米`, 2.2, '#fff', 'rgba(184,53,42,.95)');
+      const nl = label(`${v} ${L('米', 'm')}`, 2.2, '#fff', 'rgba(184,53,42,.95)');
       nl.position.copy(old.position);
       ruler.g.remove(old); old.material.map.dispose(); old.material.dispose();
       ruler.g.add(nl); ruler.cur = nl;
@@ -462,7 +540,9 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 
   // ---------- 用料 ----------
   let est = null;
-  const wan = n => n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : Math.round(n).toLocaleString('zh-CN');
+  const wan = n => lang === 'en'
+    ? (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e4 ? `${Math.round(n / 1e3)}k` : Math.round(n).toLocaleString('en-US'))
+    : (n >= 10000 ? `${(n / 10000).toFixed(1)} 万` : Math.round(n).toLocaleString('zh-CN'));
   const MONTH = ['正', '二', '三', '四', '五', '六', '七', '八', '九', '十', '冬', '腊'];
   const NUM = ['', '一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
   function updateHUD() {
@@ -482,32 +562,33 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     const day = t.labor > 0 ? cal.day + extraDays : 0;
     const isDay = skyPhase > 0.02 && skyPhase < 0.52;
     const rows = [
-      ['砖', `${wan(t.brick)} 块`],
-      ['灰浆', `${t.mortar.toFixed(0)} 方`],
-      ['夯土', `${t.earth.toFixed(0)} 方`],
-      ['木料', `${t.wood.toFixed(1)} 方`],
-      ['铁钉', `${wan(t.nails)} 枚`],
-      ['杉篙', `${wan(t.poles)} 根`],
-      ['人工', `${wan(t.labor)} 工日`],
+      [L('砖', 'Bricks'), `${wan(t.brick)}${L(' 块', '')}`],
+      [L('灰浆', 'Mortar'), `${t.mortar.toFixed(0)} ${L('方', 'm³')}`],
+      [L('夯土', 'Rammed earth'), `${t.earth.toFixed(0)} ${L('方', 'm³')}`],
+      [L('木料', 'Timber'), `${t.wood.toFixed(1)} ${L('方', 'm³')}`],
+      [L('铁钉', 'Iron nails'), `${wan(t.nails)}${L(' 枚', '')}`],
+      [L('杉篙', 'Scaffold poles'), `${wan(t.poles)}${L(' 根', '')}`],
+      [L('人工', 'Labor'), `${wan(t.labor)} ${L('工日', 'worker-days')}`],
     ];
-    if (withPlaque) rows.push(['圣教序碑', `${P.steles} 通`], ['碑石', `${P.stone.toFixed(1)} 方`], ['红绸', `${P.silk} 匹`]);
+    if (withPlaque) rows.push([L('圣教序碑', 'Steles'), `${P.steles}${L(' 通', '')}`], [L('碑石', 'Stone'), `${P.stone.toFixed(1)} ${L('方', 'm³')}`], [L('红绸', 'Red silk'), `${P.silk} ${L('匹', 'bolts')}`]);
     $('#hud-rows').innerHTML = rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('');
     $('#hud-day').innerHTML = day
-      ? `<span class="sun ${isDay ? 'd' : 'n'}" aria-hidden="true"></span>永徽${NUM[cal.year] || cal.year}年${MONTH[cal.month - 1]}月 · 第 ${day} 日`
-      : '尚未动工';
+      ? `<span class="sun ${isDay ? 'd' : 'n'}" aria-hidden="true"></span>` + L(`永徽${NUM[cal.year] || cal.year}年${MONTH[cal.month - 1]}月 · 第 ${day} 日`, `Yonghui year ${cal.year}, month ${cal.month} · Day ${day}`)
+      : L('尚未动工', 'Not started');
   }
 
   // ---------- 界面 ----------
-  $('#params').innerHTML = Object.entries(PARAM_DEFS).map(([k, d]) => `
-    <label class="row" title="${d.hint || ''}">
-      <span class="name">${d.label}</span><output id="o-${k}"></output>
+  const paramsHTML = () => Object.entries(PARAM_DEFS).map(([k, d]) => `
+    <label class="row" title="${L(d.hint || '', PARAM_HINT_EN[k] || '')}">
+      <span class="name">${L(d.label, PARAM_EN[k])}</span><output id="o-${k}"></output>
       <input type="range" id="p-${k}" min="${d.min}" max="${d.max}" step="${d.step}">
-    </label>`).join('') + `<label class="row color"><span class="name">砖色</span><input type="color" id="p-brickColor"></label>`;
+    </label>`).join('') + `<label class="row color"><span class="name">${L('砖色', 'Brick color')}</span><input type="color" id="p-brickColor"></label>`;
+  $('#params').innerHTML = paramsHTML();
 
   function syncInputs() {
     for (const [k, d] of Object.entries(PARAM_DEFS)) {
       $(`#p-${k}`).value = params[k];
-      $(`#o-${k}`).textContent = (d.step < 1 ? (+params[k]).toFixed(d.step < 0.1 ? 2 : 1) : params[k]) + (d.unit ? ' ' + d.unit : '');
+      $(`#o-${k}`).textContent = (d.step < 1 ? (+params[k]).toFixed(d.step < 0.1 ? 2 : 1) : params[k]) + (d.unit ? ' ' + unit(d.unit) : '');
     }
     $('#p-brickColor').value = params.brickColor;
   }
@@ -718,10 +799,10 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       confetti.geometry.attributes.position.needsUpdate = true;
       confetti.material.opacity = clamp01(1 - (ct - 2.8) / 2);
     }
-    return t < 1.5 ? '石匠备好绞车和绳索，两通圣教序碑运到塔下。'
-      : t < 5.5 ? '起——西龛先立《大唐三藏圣教序》。'
-      : t < 8.2 ? '再立东龛《述三藏圣教序记》，两碑就位，撤下绳索。'
-      : '揭碑！红绸落下，礼成。';
+    return t < 1.5 ? L('石匠备好绞车和绳索，两通圣教序碑运到塔下。', 'Masons rig the winch and ropes; the two steles arrive at the pagoda.')
+      : t < 5.5 ? L('起——西龛先立《大唐三藏圣教序》。', 'Up — first the Preface to the Sacred Teachings goes into the west niche.')
+      : t < 8.2 ? L('再立东龛《述三藏圣教序记》，两碑就位，撤下绳索。', 'Then its companion Record goes into the east niche. Both in place, ropes off.')
+      : L('揭碑！红绸落下，礼成。', 'Unveiling — the red silk falls. Done.');
   }
   function updateCeremony(dt) {
     ceremony.t += dt;
@@ -777,7 +858,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
         applySky(f < 0.8 ? 0.06 + f / 0.8 * 0.46 : 0.52 + (f - 0.8) / 0.2 * 0.54);
         const lab = laborAt(time), cal = calendar(lab, est.assume);
         const si = model.timing.steps.findIndex(s2 => time < s2.end);
-        over.kind = 'build'; over.day = lab > 0 ? cal.day : 1; over.h = lastBuildTop; over.step = model.steps[Math.max(0, si)].title;
+        over.kind = 'build'; over.day = lab > 0 ? cal.day : 1; over.h = lastBuildTop; over.step = model.steps[Math.max(0, si)].title; over.stepEn = stepEn(model.steps[Math.max(0, si)])[0];
       } else if (within(u, SHOTS.orbit)) {
         const k = local(u, SHOTS.orbit);
         time = T; render();
@@ -845,20 +926,21 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       g.beginPath(); g.roundRect(pad, H - pad - S * 0.2, S * 0.62, S * 0.2, S * 0.02); g.fill();
       g.fillStyle = '#ece6da'; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
       g.font = `${S * 0.05}px "Noto Serif SC",serif`;
-      g.fillText(`第 ${over.day} 日 · 高 ${over.h.toFixed(1)} 米`, pad + S * 0.035, H - pad - S * 0.115);
+      g.fillText(L(`第 ${over.day} 日 · 高 ${over.h.toFixed(1)} 米`, `Day ${over.day} · ${over.h.toFixed(1)} m`), pad + S * 0.035, H - pad - S * 0.115);
       g.font = `${S * 0.034}px "Noto Sans SC",sans-serif`; g.fillStyle = '#c9c0b0';
-      g.fillText(over.step, pad + S * 0.035, H - pad - S * 0.05);
+      g.fillText(over.stepEn && lang === 'en' ? over.stepEn : over.step, pad + S * 0.035, H - pad - S * 0.05);
     } else if (over.kind === 'stele') {
       vtext(g, '立碑', W - S * 0.12, S * 0.08, S * 0.08, '#f3ecdc');
       vtext(g, '雁塔圣教序', W - S * 0.22, S * 0.1, S * 0.04, '#f3ecdc', 1.2);
+      if (lang === 'en') { g.fillStyle = '#f3ecdc'; g.font = `${S * 0.032}px "Noto Serif SC",serif`; g.textAlign = 'right'; g.fillText('Raising the Tang steles, 653', W - S * 0.06, H - S * 0.08); }
     } else if (over.kind === 'end') {
       const cx = W / 2;
       vtext(g, film.title, cx, H * 0.2, S * 0.16, ink);
       g.fillStyle = '#5a5048'; g.font = `${S * 0.036}px "Noto Serif SC",serif`; g.textAlign = 'center';
-      g.fillText(`通高 ${model.stats.totalHeight.toFixed(1)} 米 · ${model.params.floors} 层 · 248 阶`, cx, H * 0.2 + film.title.length * S * 0.175 + S * 0.06);
+      g.fillText(L(`通高 ${model.stats.totalHeight.toFixed(1)} 米 · ${model.params.floors} 层 · 248 阶`, `Giant Wild Goose Pagoda · ${model.stats.totalHeight.toFixed(1)} m · ${model.params.floors} floors · 248 steps`), cx, H * 0.2 + film.title.length * S * 0.175 + S * 0.06);
       seal(g, cx + S * 0.14, H * 0.2 + film.title.length * S * 0.17 - S * 0.12, S * 0.11, '营造之印');
       g.font = `${S * 0.026}px "Noto Sans SC",sans-serif`; g.fillStyle = '#8a8076';
-      g.fillText('营造 · 中式古建搭建实验', cx, H - S * 0.06);
+      g.fillText(L('营造 · 中式古建搭建实验', 'Yingzao · building Chinese architecture in code'), cx, H - S * 0.06);
     }
   }
 
@@ -866,7 +948,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
   function previewFilm() {
     if (film.exporting) return;
     film.previewing = !film.previewing;
-    $('#film-preview').textContent = film.previewing ? '停止预览' : '预览';
+    $('#film-preview').textContent = film.previewing ? L('停止预览', 'Stop preview') : L('预览', 'Preview');
     if (film.previewing) { film.t0 = performance.now(); playing = false; }
     else { const g = filmCanvas.getContext('2d'); g.clearRect(0, 0, filmCanvas.width, filmCanvas.height); resize(); }
   }
@@ -882,7 +964,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
 
   async function exportFilm() {
     if (film.exporting) return;
-    if (!('VideoEncoder' in window)) { toast('这个浏览器不支持导出 MP4，请用最新版 Chrome 或 Edge。'); return; }
+    if (!('VideoEncoder' in window)) { toast(L('这个浏览器不支持导出 MP4，请用最新版 Chrome 或 Edge。', 'This browser cannot export MP4. Please use the latest Chrome or Edge.')); return; }
     const portrait = film.aspect === 'portrait';
     const W = portrait ? 1080 : 1920, H = portrait ? 1920 : 1080, fps = 30, N = Math.round(film.dur * fps);
     const codecs = ['avc1.640033', 'avc1.640032', 'avc1.4d0033', 'avc1.42e033'];
@@ -891,7 +973,7 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       const c = { codec, width: W, height: H, bitrate: 10e6, framerate: fps, avc: { format: 'avc' } };
       try { if ((await VideoEncoder.isConfigSupported(c)).supported) { config = c; break; } } catch {}
     }
-    if (!config) { toast('这个浏览器的视频编码器不支持 1080p H.264，请换最新版 Chrome 或 Edge。'); return; }
+    if (!config) { toast(L('这个浏览器的视频编码器不支持 1080p H.264，请换最新版 Chrome 或 Edge。', 'This browser cannot encode 1080p H.264. Please use the latest Chrome or Edge.')); return; }
     if (film.previewing) previewFilm();
     film.exporting = true; film.blob = null;
     document.body.classList.add('exporting');
@@ -916,18 +998,18 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
         enc.encode(frame, { keyFrame: i % (fps * 2) === 0 });
         frame.close();
         while (enc.encodeQueueSize > 4) await new Promise(r => setTimeout(r, 1));
-        if (i % 5 === 0) { $('#film-status').textContent = `正在逐帧渲染：${i + 1} / ${N} 帧`; $('#film-progress').value = Math.round(i / N * 1000); await new Promise(r => setTimeout(r, 0)); }
+        if (i % 5 === 0) { $('#film-status').textContent = L(`正在逐帧渲染：${i + 1} / ${N} 帧`, `Rendering frame ${i + 1} of ${N}`); $('#film-progress').value = Math.round(i / N * 1000); await new Promise(r => setTimeout(r, 0)); }
       }
       await enc.flush();
       if (failed) throw failed;
       muxer.finalize();
       film.blob = new Blob([muxer.target.buffer], { type: 'video/mp4' });
       film.lastBytes = muxer.target.buffer;
-      $('#film-status').textContent = `已生成 ${W}×${H}、${film.dur} 秒、${(film.blob.size / 1048576).toFixed(1)} MB 的 MP4，点下面保存。`;
+      $('#film-status').textContent = L(`已生成 ${W}×${H}、${film.dur} 秒、${(film.blob.size / 1048576).toFixed(1)} MB 的 MP4，点下面保存。`, `Done: ${W}×${H}, ${film.dur} s, ${(film.blob.size / 1048576).toFixed(1)} MB MP4. Click below to save.`);
       $('#film-progress').value = 1000;
       $('#film-save').hidden = false;
     } catch (e) {
-      $('#film-status').textContent = '导出失败：' + (e && e.message ? e.message : e) + '。作品没有丢，可以重试。';
+      $('#film-status').textContent = L('导出失败：', 'Export failed: ') + (e && e.message ? e.message : e) + L('。作品没有丢，可以重试。', '. Nothing is lost; you can try again.');
     } finally {
       try { enc.close(); } catch {}
       renderer.setPixelRatio(keep.ratio);
@@ -944,21 +1026,21 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
       // 本地直接打开 index.html 时：用浏览器自带下载
       const a = document.createElement('a');
       a.href = URL.createObjectURL(film.blob);
-      a.download = `${film.title}-营造-${film.aspect === 'portrait' ? '竖屏' : '横屏'}.mp4`;
+      a.download = L(`${film.title}-营造-${film.aspect === 'portrait' ? '竖屏' : '横屏'}.mp4`, `${film.title}-yingzao-${film.aspect}.mp4`);
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
-      $('#film-status').textContent = '已交给浏览器下载。';
+      $('#film-status').textContent = L('已交给浏览器下载。', 'Handed to your browser to download.');
       return;
     }
     try {
-      await downloads.save({ filename: `${film.title}-营造-${film.aspect === 'portrait' ? '竖屏' : '横屏'}.mp4`, data: film.blob });
-      $('#film-status').textContent = '已保存。';
+      await downloads.save({ filename: L(`${film.title}-营造-${film.aspect === 'portrait' ? '竖屏' : '横屏'}.mp4`, `${film.title}-yingzao-${film.aspect}.mp4`), data: film.blob });
+      $('#film-status').textContent = L('已保存。', 'Saved.');
     } catch (e) {
       const code = e && e.code;
-      $('#film-status').textContent = code === 'declined' ? '已取消保存，可以再点一次。'
-        : code === 'rate_limited' ? '保存窗口还开着，稍等再试。'
-        : code === 'host_unavailable' ? '这个 App 里不能保存文件，请在浏览器或电脑上打开再保存。'
-        : '保存失败，可以稍后再试。';
+      $('#film-status').textContent = code === 'declined' ? L('已取消保存，可以再点一次。', 'Save cancelled — click again to retry.')
+        : code === 'rate_limited' ? L('保存窗口还开着，稍等再试。', 'A save dialog is still open; try again in a moment.')
+        : code === 'host_unavailable' ? L('这个 App 里不能保存文件，请在浏览器或电脑上打开再保存。', 'This app cannot save files; open the page in a browser or on a computer.')
+        : L('保存失败，可以稍后再试。', 'Save failed; please try again later.');
     }
   }
   $('#film-preview').addEventListener('click', previewFilm);
@@ -1027,6 +1109,19 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer';
     orbit: (x, y, z, tx, ty, tz) => { if (ty != null) controls.target.set(tx, ty, tz); camera.position.set(x, y, z); controls.update(); },
   };
 
+  function setLang(l) {
+    lang = l;
+    try { localStorage.setItem('yingzao-lang', l); } catch {}
+    const keepTime = time, keepStage = document.body.dataset.stage;
+    $('#params').innerHTML = paramsHTML();
+    build(); syncInputs();
+    time = keepTime;
+    if (keepStage !== 'paper') { $$('#params input').forEach(i => (i.disabled = true)); }
+    applyLangStatic(); render();
+    $('#film-preview').textContent = L('预览', 'Preview');
+  }
+  $('#lang').addEventListener('click', () => setLang(lang === 'en' ? 'zh' : 'en'));
+  applyLangStatic();
   build();
   syncInputs();
   setStage('paper');
