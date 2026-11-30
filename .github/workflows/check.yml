@@ -27,11 +27,19 @@ jobs:
         run: npm run check
       - name: 构建单文件网页
         run: npm run build
-      - name: 改动范围（只改了建筑相关文件才算“新建筑投稿”）
-        if: github.event_name == 'pull_request'
-        run: node scripts/pr-scope.js origin/${{ github.base_ref }}
       - name: 上传构建结果，审核时可以下载打开预览
         uses: actions/upload-artifact@v4
         with:
           name: preview-index-html
           path: dist/index.html
+
+  # 单独一项：不通过只表示“需要维护者人工看”，不设为必须通过
+  scope:
+    name: 改动范围
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: node scripts/pr-scope.js origin/${{ github.base_ref }}
